@@ -2,6 +2,8 @@ use crate::error::{ConfigError, Error};
 use crate::request::{Message, Reasoning};
 use crate::stream::StreamBody;
 
+pub mod open_router;
+
 pub trait Provider: Sized {
     const NAME: &'static str;
     const KEY_ENV: &'static str;
