@@ -2,7 +2,13 @@ use crate::error::{ConfigError, Error};
 use crate::request::{Message, Reasoning};
 use crate::stream::StreamBody;
 
+pub mod anthropic;
+pub mod deepseek;
+pub mod google;
+pub mod open_ai;
 pub mod open_router;
+pub mod x_ai;
+pub mod xiaomi;
 
 pub trait Provider: Sized {
     const NAME: &'static str;
