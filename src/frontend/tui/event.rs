@@ -65,21 +65,23 @@ where
                     self.textarea.input(key_event);
                 }
                 KeyCode::Enter => {
-                    let content = self.textarea.lines().join("\n");
-                    if content.is_empty() {
-                        return;
+                    if self.streaming.is_none() {
+                        let content = self.textarea.lines().join("\n");
+                        if content.is_empty() {
+                            return;
+                        }
+
+                        self.textarea.clear();
+
+                        self.messages.push(Message {
+                            role: Role::User,
+                            content,
+                            timestamp: Local::now(),
+                        });
+                        self.recalculate_offsets();
+                        self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
+                        self.chat();
                     }
-
-                    self.textarea.clear();
-
-                    self.messages.push(Message {
-                        role: Role::User,
-                        content,
-                        timestamp: Local::now(),
-                    });
-                    self.recalculate_offsets();
-                    self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
-                    self.chat();
                 }
                 _ => {
                     self.textarea.input(key_event);
