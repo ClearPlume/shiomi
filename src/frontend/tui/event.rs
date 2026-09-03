@@ -1,4 +1,5 @@
 use crate::error::Error;
+use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui, styled_textarea};
 use crate::request::Message;
 use crate::role::Role;
@@ -49,12 +50,20 @@ where
             }
         }
 
+        if let Some((_, _, created)) = &self.hint {
+            if created.elapsed() > Duration::from_secs(5) {
+                self.hint = None;
+            }
+        }
+
         Ok(())
     }
 
     fn insert_mode(&mut self, key_event: KeyEvent) {
         if key_event.modifiers.contains(KeyModifiers::CONTROL) {
-            ctrl_input(&mut self.textarea, key_event, &mut self.clipboard);
+            if let Some((message, level)) = ctrl_input(&mut self.textarea, key_event, &mut self.clipboard) {
+                self.hint(message, level);
+            };
         } else {
             match key_event.code {
                 KeyCode::Esc => {
@@ -68,6 +77,7 @@ where
                     if self.streaming.is_none() {
                         let content = self.textarea.lines().join("\n");
                         if content.is_empty() {
+                            self.hint("输入为空", HintLevel::Warn);
                             return;
                         }
 
@@ -81,6 +91,8 @@ where
                         self.recalculate_offsets();
                         self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
                         self.chat();
+                    } else {
+                        self.hint("响应尚未结束", HintLevel::Warn);
                     }
                 }
                 _ => {
@@ -114,6 +126,8 @@ where
                     if selected.role == Role::User {
                         self.messages.truncate(self.selected + 1);
                         self.chat();
+                    } else {
+                        self.hint("只能重发用户消息", HintLevel::Warn);
                     }
                 }
                 KeyCode::Enter => {
@@ -123,7 +137,7 @@ where
 
                         self.mode = Mode::Edit(editing);
                     } else {
-                        self.mode = Mode::Insert;
+                        self.hint("没有可编辑的消息", HintLevel::Info);
                     }
                 }
                 KeyCode::Up => {
@@ -178,7 +192,9 @@ where
         };
 
         if key_event.modifiers.contains(KeyModifiers::CONTROL) {
-            ctrl_input(editing, key_event, &mut self.clipboard);
+            if let Some((message, level)) = ctrl_input(editing, key_event, &mut self.clipboard) {
+                self.hint(message, level);
+            };
         } else {
             match key_event.code {
                 KeyCode::Esc => self.mode = Mode::Select,
@@ -247,36 +263,36 @@ where
     }
 }
 
-fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Clipboard) {
+fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Clipboard) -> Option<(&'static str, HintLevel)> {
     match key_event.code {
-        KeyCode::Char('a') => {
-            textarea.select_all();
-        }
-        KeyCode::Char('c') => {
-            if textarea.is_selecting() {
-                textarea.copy();
-                let text = textarea.yank_text();
-                clipboard.set_text(text).ok();
-            }
-        }
-        KeyCode::Char('v') => {
-            if let Ok(text) = clipboard.get_text() {
-                textarea.insert_str(text);
-            }
-        }
-        KeyCode::Char('x') => {
-            if textarea.is_selecting() {
-                textarea.cut();
-                let text = textarea.yank_text();
-                clipboard.set_text(text).ok();
-            }
-        }
+        KeyCode::Char('a') => textarea.select_all(),
         KeyCode::Char('z') => {
             textarea.undo();
         }
         KeyCode::Char('y') => {
             textarea.redo();
         }
+        KeyCode::Char(c @ ('c' | 'x')) => {
+            if !textarea.is_selecting() {
+                return Some(("未选中文本", HintLevel::Info));
+            }
+            if c == 'c' {
+                textarea.copy()
+            } else {
+                textarea.cut();
+            }
+            return clipboard
+                .set_text(textarea.yank_text())
+                .err()
+                .map(|_| ("剪贴板写入失败", HintLevel::Error));
+        }
+        KeyCode::Char('v') => match clipboard.get_text() {
+            Ok(text) => {
+                textarea.insert_str(text);
+            }
+            Err(_) => return Some(("剪贴板不可读", HintLevel::Error)),
+        },
         _ => {}
     }
+    None
 }

@@ -1,10 +1,12 @@
 use crate::error::Error;
+use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui};
 use crate::request::Message;
 use crate::stream::StreamBody;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::{Line, Stylize, Text};
+use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 impl<F> Tui<F>
@@ -103,7 +105,19 @@ where
     }
 
     fn render_input(&mut self, frame: &mut Frame, area: Rect) {
-        self.textarea.set_block(Block::new().borders(Borders::ALL));
+        if let Some((message, level, _)) = &self.hint {
+            let block = Block::new().borders(Borders::ALL).title_bottom(message.clone());
+
+            let block = match level {
+                HintLevel::Info => block.border_style(Style::new().dark_gray()),
+                HintLevel::Warn => block.border_style(Style::new().yellow()),
+                HintLevel::Error => block.border_style(Style::new().red()),
+            };
+            self.textarea.set_block(block);
+        } else {
+            self.textarea.set_block(Block::new().borders(Borders::ALL));
+        }
+
         frame.render_widget(&self.textarea, area);
     }
 

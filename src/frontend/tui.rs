@@ -1,7 +1,9 @@
 mod event;
+mod hint;
 mod render;
 
 use crate::error::Error;
+use crate::frontend::tui::hint::HintLevel;
 use crate::request::Message;
 use crate::role::Role;
 use crate::stream::{Chunk, StreamBody};
@@ -15,6 +17,7 @@ use ratatui_textarea::{TextArea, WrapMode};
 use std::fmt::Display;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 pub struct Tui<F>
 where
@@ -37,6 +40,7 @@ where
     scroll_offset: u16,
     chat_area: Rect,
     error: Option<Error>,
+    hint: Option<(String, HintLevel, Instant)>,
     running: bool,
 }
 
@@ -90,6 +94,7 @@ where
             scroll_offset: 0,
             chat_area: Rect::default(),
             error: None,
+            hint: None,
             running: true,
         }
     }
