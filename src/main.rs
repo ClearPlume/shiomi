@@ -10,11 +10,12 @@ mod stream;
 
 use crate::error::{ConfigError, Error};
 use crate::frontend::one_shot::OneShot;
+use crate::frontend::tui::Tui;
 use crate::model::DeepSeek;
 use crate::provider::Provider;
 use crate::provider::open_router::OpenRouter;
 use crate::request::Reasoning;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 fn main() {
     if let Err(err) = run() {
@@ -25,8 +26,17 @@ fn main() {
 
 #[derive(Parser)]
 struct Cli {
+    #[arg(value_enum)]
+    shell: Shell,
+
     #[arg(value_enum, default_value_t = Reasoning::Low)]
     reasoning: Reasoning,
+}
+
+#[derive(Clone, ValueEnum)]
+enum Shell {
+    OneShot,
+    Tui,
 }
 
 fn run() -> Result<(), Error> {
@@ -37,10 +47,20 @@ fn run() -> Result<(), Error> {
     };
     env_logger::init();
 
+    let agent_name = std::env::var("AGENT_NAME").map_err(|_| Error::Config(ConfigError::NotSet("AGENT_NAME")))?;
+
     let cli = Cli::parse();
     let reasoning = cli.reasoning;
 
-    OneShot::new(move |messages| OpenRouter.call(DeepSeek::Pro, reasoning, messages)).run()?;
+    match cli.shell {
+        Shell::OneShot => OneShot::new(move |messages| OpenRouter.call(DeepSeek::Pro, reasoning, messages)).run()?,
+        Shell::Tui => {
+            Tui::new(OpenRouter::NAME, DeepSeek::Pro.into(), agent_name, move |messages| {
+                OpenRouter.call(DeepSeek::Pro, reasoning, messages)
+            })
+            .run()?;
+        }
+    }
 
     Ok(())
 }
