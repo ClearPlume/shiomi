@@ -1,6 +1,6 @@
 use crate::error::{ConfigError, Error};
 use crate::prompt::system;
-use crate::protocol::{Protocol, Serves};
+use crate::protocol::{Protocol, Serves, json};
 use crate::request::{Message, Reasoning};
 use crate::stream::StreamBody;
 use std::io::BufReader;
@@ -37,7 +37,7 @@ pub trait Provider: Sized {
         log::debug!("request sent: {} with {}", Self::NAME, model.name());
 
         if log::log_enabled!(log::Level::Trace) {
-            log::trace!("{}", serde_json::to_string(&request)?)
+            log::trace!("{}", json::to_string(&request)?)
         }
 
         let response = ureq::post(url)

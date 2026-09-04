@@ -9,6 +9,7 @@ pub mod generate_content;
 pub mod interaction;
 pub mod messages;
 pub mod responses;
+pub mod json;
 
 pub trait Protocol {
     type Request: Serialize;

@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::protocol::Protocol;
+use crate::protocol::{Protocol, json};
 use crate::request::{Message, Reasoning};
 use crate::role::Role;
 use crate::stream::Chunk;
@@ -33,7 +33,7 @@ impl Protocol for ChatCompletions {
     }
 
     fn extract(line: &str) -> Result<Option<Chunk>, Error> {
-        let chunk = serde_json::from_str::<ResponseChunk>(line)?;
+        let chunk = json::parse::<ResponseChunk>(line)?;
         let Some(delta) = chunk.choices.first().map(|choice| &choice.delta) else {
             return Ok(None);
         };
