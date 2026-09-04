@@ -8,7 +8,7 @@ pub struct Responses;
 impl Protocol for Responses {
     type Request = ();
 
-    fn request(model: &'static str, reasoning: Reasoning, messages: Vec<Message>) -> Self::Request {
+    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
         todo!()
     }
 

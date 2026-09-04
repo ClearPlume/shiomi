@@ -10,7 +10,10 @@ pub struct ChatCompletions;
 impl Protocol for ChatCompletions {
     type Request = Request;
 
-    fn request(model: &'static str, reasoning: Reasoning, messages: Vec<Message>) -> Self::Request {
+    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
+        let mut voyage = vec![system];
+        voyage.extend(messages);
+
         Self::Request {
             model,
             reasoning: ReasoningConfig {
@@ -21,7 +24,7 @@ impl Protocol for ChatCompletions {
                     Reasoning::None => ReasoningEffort::None,
                 },
             },
-            messages: messages
+            messages: voyage
                 .into_iter()
                 .map(|message| ChatMessage {
                     role: message.role,

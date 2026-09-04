@@ -8,7 +8,7 @@ pub struct GenerateContent;
 impl Protocol for GenerateContent {
     type Request = ();
 
-    fn request(model: &'static str, reasoning: Reasoning, messages: Vec<Message>) -> Self::Request {
+    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
         todo!()
     }
 

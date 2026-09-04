@@ -29,10 +29,7 @@ pub trait Provider: Sized {
         let key = self.key()?;
         let system = system()?;
 
-        let mut chat = vec![system];
-        chat.extend(messages);
-
-        let request = P::request(model.name(), reasoning, chat);
+        let request = P::request(model.name(), reasoning, system, messages);
 
         log::debug!("request sent: {} with {}", Self::NAME, model.name());
 

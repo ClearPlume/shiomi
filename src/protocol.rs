@@ -14,7 +14,7 @@ pub mod json;
 pub trait Protocol {
     type Request: Serialize;
 
-    fn request(model: &'static str, reasoning: Reasoning, messages: Vec<Message>) -> Self::Request;
+    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request;
     fn extract(line: &str) -> Result<Option<Chunk>, Error>;
 }
 
