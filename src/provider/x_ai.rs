@@ -1,9 +1,8 @@
-use crate::error::Error;
 use crate::model::Grok;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::responses::Responses;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 #[allow(non_camel_case_types)]
 pub struct xAI;
@@ -11,17 +10,17 @@ pub struct xAI;
 impl Provider for xAI {
     const NAME: &'static str = "xAI";
     const KEY_ENV: &'static str = "X_AI_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = "https://api.x.ai/v1/chat/completions";
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
+impl Serves<ChatCompletions> for xAI {
+    fn url(_: &str) -> String {
+        "https://api.x.ai/v1/chat/completions".to_string()
+    }
+}
 
-        let mut chat = vec![system];
-        chat.extend(messages);
-
-        todo!()
+impl Serves<Responses> for xAI {
+    fn url(_: &str) -> String {
+        "https://api.x.ai/v1/responses".to_string()
     }
 }
 

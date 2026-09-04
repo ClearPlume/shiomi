@@ -1,29 +1,25 @@
-use crate::error::Error;
 use crate::model::Gemini;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::generate_content::GenerateContent;
+use crate::protocol::interaction::Interaction;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 pub struct Google;
 
 impl Provider for Google {
     const NAME: &'static str = "Google";
     const KEY_ENV: &'static str = "GOOGLE_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent",
-            model.name()
-        );
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
+impl Serves<GenerateContent> for Google {
+    fn url(model: &str) -> String {
+        format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent")
+    }
+}
 
-        let mut chat = vec![system];
-        chat.extend(messages);
-
-        todo!()
+impl Serves<Interaction> for Google {
+    fn url(_: &str) -> String {
+        "https://generativelanguage.googleapis.com/v1beta/interactions".to_string()
     }
 }
 

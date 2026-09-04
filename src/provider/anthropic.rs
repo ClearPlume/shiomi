@@ -1,26 +1,18 @@
-use crate::error::Error;
 use crate::model::Claude;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::messages::Messages;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 pub struct Anthropic;
 
 impl Provider for Anthropic {
     const NAME: &'static str = "Anthropic";
     const KEY_ENV: &'static str = "ANTHROPIC_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = "https://api.anthropic.com/v1/messages";
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
-
-        let mut chat = vec![system];
-        chat.extend(messages);
-
-        todo!()
+impl Serves<Messages> for Anthropic {
+    fn url(_: &str) -> String {
+        "https://api.anthropic.com/v1/messages".to_string()
     }
 }
 

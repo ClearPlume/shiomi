@@ -11,8 +11,10 @@ mod stream;
 use crate::error::{ConfigError, Error};
 use crate::frontend::one_shot::OneShot;
 use crate::frontend::tui::Tui;
-use crate::model::DeepSeek;
+use crate::model::ChatGPT;
+use crate::protocol::chat_completions::ChatCompletions;
 use crate::provider::Provider;
+use crate::provider::open_ai::OpenAI;
 use crate::provider::open_router::OpenRouter;
 use crate::request::Reasoning;
 use clap::{Parser, ValueEnum};
@@ -53,10 +55,10 @@ fn run() -> Result<(), Error> {
     let reasoning = cli.reasoning;
 
     match cli.shell {
-        Shell::OneShot => OneShot::new(move |messages| OpenRouter.call(DeepSeek::Pro, reasoning, messages)).run()?,
+        Shell::OneShot => OneShot::new(move |messages| OpenRouter.call::<ChatCompletions, _>(ChatGPT::Pro, reasoning, messages)).run()?,
         Shell::Tui => {
-            Tui::new(OpenRouter::NAME, DeepSeek::Pro.into(), agent_name, move |messages| {
-                OpenRouter.call(DeepSeek::Pro, reasoning, messages)
+            Tui::new(OpenAI::NAME, ChatGPT::Pro.into(), agent_name, move |messages| {
+                OpenRouter.call::<ChatCompletions, _>(ChatGPT::Pro, reasoning, messages)
             })
             .run()?;
         }

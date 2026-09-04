@@ -1,26 +1,32 @@
-use crate::error::Error;
 use crate::model::MiMo;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::messages::Messages;
+use crate::protocol::responses::Responses;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 pub struct Xiaomi;
 
 impl Provider for Xiaomi {
     const NAME: &'static str = "Xiaomi";
     const KEY_ENV: &'static str = "XIAOMI_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = "https://api.xiaomimimo.com/v1/chat/completions";
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
+impl Serves<ChatCompletions> for Xiaomi {
+    fn url(_: &str) -> String {
+        "https://api.xiaomimimo.com/v1/chat/completions".to_string()
+    }
+}
 
-        let mut chat = vec![system];
-        chat.extend(messages);
+impl Serves<Responses> for Xiaomi {
+    fn url(_: &str) -> String {
+        "https://api.xiaomimimo.com/v1/responses".to_string()
+    }
+}
 
-        todo!()
+impl Serves<Messages> for Xiaomi {
+    fn url(_: &str) -> String {
+        "https://api.xiaomimimo.com/anthropic/v1/messages".to_string()
     }
 }
 

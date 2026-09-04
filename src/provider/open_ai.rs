@@ -1,26 +1,25 @@
-use crate::error::Error;
 use crate::model::ChatGPT;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::responses::Responses;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 pub struct OpenAI;
 
 impl Provider for OpenAI {
     const NAME: &'static str = "OpenAI";
     const KEY_ENV: &'static str = "OPEN_AI_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = "https://api.openai.com/v1/chat/completions";
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
+impl Serves<ChatCompletions> for OpenAI {
+    fn url(_: &str) -> String {
+        "https://api.openai.com/v1/chat/completions".to_string()
+    }
+}
 
-        let mut chat = vec![system];
-        chat.extend(messages);
-
-        todo!()
+impl Serves<Responses> for OpenAI {
+    fn url(_: &str) -> String {
+        "https://api.openai.com/v1/responses".to_string()
     }
 }
 

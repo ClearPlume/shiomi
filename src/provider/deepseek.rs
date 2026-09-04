@@ -1,26 +1,32 @@
-use crate::error::Error;
 use crate::model::DeepSeek;
-use crate::prompt::system;
+use crate::protocol::Serves;
+use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::messages::Messages;
+use crate::protocol::responses::Responses;
 use crate::provider::{ModelFor, Provider};
-use crate::request::{Message, Reasoning};
-use crate::stream::StreamBody;
 
 pub struct DS;
 
 impl Provider for DS {
     const NAME: &'static str = "DeekSeek";
     const KEY_ENV: &'static str = "DEEPSEEK_API_KEY";
+}
 
-    fn call<M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error> {
-        let url = "https://api.deepseek.com/chat/completions";
-        let key = self.key()?;
-        let model = model.name();
-        let system = system()?;
+impl Serves<ChatCompletions> for DS {
+    fn url(_: &str) -> String {
+        "https://api.deepseek.com/chat/completions".to_string()
+    }
+}
 
-        let mut chat = vec![system];
-        chat.extend(messages);
+impl Serves<Responses> for DS {
+    fn url(_: &str) -> String {
+        "https://api.deepseek.com/responses".to_string()
+    }
+}
 
-        todo!()
+impl Serves<Messages> for DS {
+    fn url(_: &str) -> String {
+        "https://api.deepseek.com/anthropic/messages".to_string()
     }
 }
 
