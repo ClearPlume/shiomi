@@ -9,8 +9,8 @@ pub enum Extracted {
 }
 
 pub struct Chunk {
-    pub model: String,
-    pub text: String,
+    pub model: Option<String>,
+    pub text: Option<String>,
     pub reasoning: Option<String>,
 }
 

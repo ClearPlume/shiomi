@@ -34,11 +34,13 @@ where
         if let Some(ref receiver) = self.streaming {
             match receiver.try_recv() {
                 Ok(Ok(chunk)) => {
-                    if let Some(last) = self.messages.last_mut() {
-                        last.content.push_str(chunk.text.as_str());
-                        self.recalculate_offsets();
-                        let bottom = self.messages_height.saturating_sub(self.chat_area.height);
-                        self.scroll_offset = bottom;
+                    if let Some(text) = chunk.text {
+                        if let Some(last) = self.messages.last_mut() {
+                            last.content.push_str(text.as_str());
+                            self.recalculate_offsets();
+                            let bottom = self.messages_height.saturating_sub(self.chat_area.height);
+                            self.scroll_offset = bottom;
+                        }
                     }
                 }
                 Ok(Err(e)) => {

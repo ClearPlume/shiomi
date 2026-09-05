@@ -35,18 +35,22 @@ where
                 if chunk.reasoning.is_some() {
                     in_reasoning = true;
                 }
-                println!("{}", chunk.model);
+                if let Some(model) = chunk.model {
+                    println!("{}", model);
+                }
             }
 
             if let Some(ref reasoning) = chunk.reasoning {
                 print!("\x1b[90m{}\x1b[0m", reasoning);
-            } else if !chunk.text.is_empty() {
-                if in_reasoning {
-                    in_reasoning = false;
-                    print!("\n\n")
-                }
+            } else if let Some(text) = chunk.text {
+                if !text.is_empty() {
+                    if in_reasoning {
+                        in_reasoning = false;
+                        print!("\n\n")
+                    }
 
-                print!("{}", chunk.text);
+                    println!("{}", text);
+                }
             }
 
             io::stdout().flush()?;

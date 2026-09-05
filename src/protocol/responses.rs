@@ -1,7 +1,7 @@
 use crate::error::Error;
 use crate::protocol::Protocol;
 use crate::request::{Message, Reasoning};
-use crate::stream::Chunk;
+use crate::stream::Extracted;
 
 pub struct Responses;
 
@@ -12,7 +12,7 @@ impl Protocol for Responses {
         todo!()
     }
 
-    fn extract(line: &str) -> Result<Option<Chunk>, Error> {
+    fn extract(line: &str) -> Result<Extracted, Error> {
         todo!()
     }
 }
