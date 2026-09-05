@@ -1,9 +1,13 @@
 use crate::error::Error;
-use serde::Deserialize;
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
 
-#[derive(Deserialize)]
+pub enum Extracted {
+    Chunk(Chunk),
+    Skip,
+    End,
+}
+
 pub struct Chunk {
     pub model: String,
     pub text: String,
@@ -12,11 +16,11 @@ pub struct Chunk {
 
 pub struct StreamBody {
     pub reader: BufReader<BodyReader<'static>>,
-    pub chunk_exactor: fn(&str) -> Result<Option<Chunk>, Error>,
+    pub chunk_exactor: fn(&str) -> Result<Extracted, Error>,
 }
 
 impl StreamBody {
-    pub fn new(reader: BufReader<BodyReader<'static>>, chunk_exactor: fn(&str) -> Result<Option<Chunk>, Error>) -> Self {
+    pub fn new(reader: BufReader<BodyReader<'static>>, chunk_exactor: fn(&str) -> Result<Extracted, Error>) -> Self {
         StreamBody { reader, chunk_exactor }
     }
 }
@@ -30,7 +34,7 @@ impl Iterator for StreamBody {
             line.clear();
 
             return match self.reader.read_line(line) {
-                Ok(0) => Some(Err(Error::Protocol("stream ended without [DONE]".to_string()))),
+                Ok(0) => None,
                 Ok(_) => {
                     log::debug!("{}\n", line);
                     let line = line.trim();
@@ -43,13 +47,10 @@ impl Iterator for StreamBody {
                         continue;
                     };
 
-                    if data == "[DONE]" {
-                        return None;
-                    }
-
                     match (self.chunk_exactor)(data) {
-                        Ok(Some(chunk)) => Some(Ok(chunk)),
-                        Ok(None) => continue,
+                        Ok(Extracted::Chunk(chunk)) => Some(Ok(chunk)),
+                        Ok(Extracted::Skip) => continue,
+                        Ok(Extracted::End) => None,
                         Err(e) => Some(Err(e)),
                     }
                 }

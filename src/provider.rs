@@ -3,7 +3,10 @@ use crate::prompt::system;
 use crate::protocol::{Protocol, Serves, json};
 use crate::request::{Message, Reasoning};
 use crate::stream::StreamBody;
+use serde::Deserialize;
 use std::io::BufReader;
+use ureq::Body;
+use ureq::http::Response;
 
 pub mod anthropic;
 pub mod deepseek;
@@ -19,6 +22,13 @@ pub trait Provider: Sized {
 
     fn key(&self) -> Result<String, Error> {
         std::env::var(Self::KEY_ENV).map_err(|_| Error::Config(ConfigError::NotSet(Self::KEY_ENV)))
+    }
+
+    fn error(response: Response<Body>) -> Result<StreamBody, Error> {
+        let status = response.status();
+        let body = response.into_body().read_to_string()?;
+        let msg = json::parse::<ErrorResponse>(&body).map(|e| e.error.message).unwrap_or(body);
+        Err(Error::Protocol(format!("{status}: {msg}")))
     }
 
     fn call<P: Protocol, M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error>
@@ -45,7 +55,12 @@ pub trait Provider: Sized {
             .content_type("application/json")
             .send_json(request)?;
 
-        log::debug!("response: {}", response.status());
+        let status = response.status();
+        if !status.is_success() {
+            return Self::error(response);
+        }
+
+        log::debug!("response: {}", status);
         log::trace!("{:#?}", response.headers());
         log::trace!("{:#?}", response.body());
 
@@ -55,4 +70,15 @@ pub trait Provider: Sized {
 
 pub trait ModelFor<P: Provider> {
     fn name(&self) -> &'static str;
+}
+
+#[derive(Deserialize)]
+struct ErrorResponse {
+    error: ErrorDetail,
+}
+
+#[derive(Deserialize)]
+pub struct ErrorDetail {
+    pub r#type: String,
+    pub message: String,
 }
