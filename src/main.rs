@@ -11,11 +11,11 @@ mod stream;
 use crate::error::{ConfigError, Error};
 use crate::frontend::one_shot::OneShot;
 use crate::frontend::tui::Tui;
-use crate::model::ChatGPT;
+use crate::model::DeepSeek;
 use crate::protocol::chat_completions::ChatCompletions;
-use crate::provider::Provider;
-use crate::provider::open_ai::OpenAI;
-use crate::provider::open_router::OpenRouter;
+use crate::protocol::{Protocol, Serves};
+use crate::provider::ModelFor;
+use crate::provider::deepseek::DS;
 use crate::request::Reasoning;
 use clap::{Parser, ValueEnum};
 
@@ -54,11 +54,20 @@ fn run() -> Result<(), Error> {
     let cli = Cli::parse();
     let reasoning = cli.reasoning;
 
-    match cli.shell {
-        Shell::OneShot => OneShot::new(move |messages| OpenRouter.call::<ChatCompletions, _>(ChatGPT::Pro, reasoning, messages)).run()?,
+    launch::<_, _, ChatCompletions>(cli.shell, DS, DeepSeek::Flash, reasoning, agent_name)
+}
+
+fn launch<Pv, M, P>(shell: Shell, provider: Pv, model: M, reasoning: Reasoning, agent_name: String) -> Result<(), Error>
+where
+    Pv: Serves<P> + Send + Sync + 'static,
+    M: ModelFor<Pv> + Into<&'static str> + Copy + Send + Sync + 'static,
+    P: Protocol,
+{
+    match shell {
+        Shell::OneShot => OneShot::new(move |messages| provider.call::<P, _>(model, reasoning, messages)).run()?,
         Shell::Tui => {
-            Tui::new(OpenAI::NAME, ChatGPT::Pro.into(), agent_name, move |messages| {
-                OpenRouter.call::<ChatCompletions, _>(ChatGPT::Pro, reasoning, messages)
+            Tui::new(Pv::NAME, model.into(), agent_name, move |messages| {
+                provider.call::<P, _>(model, reasoning, messages)
             })
             .run()?;
         }
