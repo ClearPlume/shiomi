@@ -63,6 +63,7 @@ pub struct ReasoningConfig {
     effort: ReasoningEffort,
 }
 
+// noinspection DuplicatedCode
 impl From<Reasoning> for ReasoningField {
     fn from(reasoning: Reasoning) -> Self {
         Self {
