@@ -1,14 +1,14 @@
-use crate::error::Error;
 use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui, styled_textarea};
-use crate::request::Message;
-use crate::role::Role;
-use crate::stream::StreamBody;
 use arboard::Clipboard;
 use chrono::Local;
 use ratatui::crossterm::event;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui_textarea::TextArea;
+use shiomi::error::Error;
+use shiomi::request::Message;
+use shiomi::role::Role;
+use shiomi::stream::StreamBody;
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, mpsc};
 use std::thread;

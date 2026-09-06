@@ -1,7 +1,7 @@
-use crate::error::Error;
-use crate::request::Message;
-use crate::role::Role::*;
-use crate::stream::StreamBody;
+use shiomi::error::Error;
+use shiomi::request::Message;
+use shiomi::role::Role::*;
+use shiomi::stream::StreamBody;
 use std::io;
 use std::io::Write;
 

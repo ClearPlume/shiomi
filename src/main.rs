@@ -1,23 +1,15 @@
-mod error;
 mod frontend;
-mod model;
-mod prompt;
-mod protocol;
-mod provider;
-mod request;
-mod role;
-mod stream;
 
-use crate::error::{ConfigError, Error};
 use crate::frontend::one_shot::OneShot;
 use crate::frontend::tui::Tui;
-use crate::model::DeepSeek;
-use crate::protocol::chat_completions::ChatCompletions;
-use crate::protocol::{Protocol, Serves};
-use crate::provider::ModelFor;
-use crate::provider::deepseek::DS;
-use crate::request::Reasoning;
 use clap::{Parser, ValueEnum};
+use shiomi::error::{ConfigError, Error};
+use shiomi::model::DeepSeek;
+use shiomi::protocol::messages::Messages;
+use shiomi::protocol::{Protocol, Serves};
+use shiomi::provider::ModelFor;
+use shiomi::provider::deepseek::DS;
+use shiomi::request::Reasoning;
 
 fn main() {
     if let Err(err) = run() {
@@ -42,11 +34,7 @@ enum Shell {
 }
 
 fn run() -> Result<(), Error> {
-    match dotenvy::dotenv() {
-        Ok(path) => log::debug!("loaded env file from {}", path.display()),
-        Err(e) if e.not_found() => {}
-        Err(e) => return Err(Error::Config(ConfigError::ParseError(e))),
-    };
+    shiomi::load_env()?;
     env_logger::init();
 
     let agent_name = std::env::var("AGENT_NAME").map_err(|_| Error::Config(ConfigError::NotSet("AGENT_NAME")))?;
@@ -54,7 +42,7 @@ fn run() -> Result<(), Error> {
     let cli = Cli::parse();
     let reasoning = cli.reasoning;
 
-    launch::<_, _, ChatCompletions>(cli.shell, DS, DeepSeek::Flash, reasoning, agent_name)
+    launch::<_, _, Messages>(cli.shell, DS, DeepSeek::Flash, reasoning, agent_name)
 }
 
 fn launch<Pv, M, P>(shell: Shell, provider: Pv, model: M, reasoning: Reasoning, agent_name: String) -> Result<(), Error>

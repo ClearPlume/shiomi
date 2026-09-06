@@ -1,13 +1,13 @@
-use crate::error::Error;
 use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui};
-use crate::request::Message;
-use crate::stream::StreamBody;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::{Line, Stylize, Text};
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use shiomi::error::Error;
+use shiomi::request::Message;
+use shiomi::stream::StreamBody;
 
 impl<F> Tui<F>
 where

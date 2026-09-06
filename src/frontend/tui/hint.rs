@@ -1,7 +1,7 @@
-use crate::error::Error;
 use crate::frontend::tui::Tui;
-use crate::request::Message;
-use crate::stream::StreamBody;
+use shiomi::error::Error;
+use shiomi::request::Message;
+use shiomi::stream::StreamBody;
 use std::time::Instant;
 
 impl<F> Tui<F>
