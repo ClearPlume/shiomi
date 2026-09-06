@@ -8,22 +8,15 @@ use serde::{Deserialize, Serialize};
 pub struct ChatCompletions;
 
 impl Protocol for ChatCompletions {
-    type Request = Request;
+    type Request<R: Serialize> = Request<R>;
 
-    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
+    fn request<R: Serialize>(model: &'static str, reasoning: R, system: Message, messages: Vec<Message>) -> Self::Request<R> {
         let mut voyage = vec![system];
         voyage.extend(messages);
 
         Self::Request {
             model,
-            reasoning: ReasoningConfig {
-                effort: match reasoning {
-                    Reasoning::Max => ReasoningEffort::Xhigh,
-                    Reasoning::Medium => ReasoningEffort::Medium,
-                    Reasoning::Low => ReasoningEffort::Low,
-                    Reasoning::None => ReasoningEffort::None,
-                },
-            },
+            reasoning,
             messages: voyage
                 .into_iter()
                 .map(|message| ChatMessage {
@@ -52,16 +45,37 @@ impl Protocol for ChatCompletions {
 }
 
 #[derive(Serialize)]
-pub struct Request {
+pub struct Request<R> {
     model: &'static str,
-    reasoning: ReasoningConfig,
+    #[serde(flatten)]
+    reasoning: R,
     messages: Vec<ChatMessage>,
     stream: bool,
 }
 
 #[derive(Serialize)]
-struct ReasoningConfig {
+pub struct ReasoningField {
+    reasoning: ReasoningConfig,
+}
+
+#[derive(Serialize)]
+pub struct ReasoningConfig {
     effort: ReasoningEffort,
+}
+
+impl From<Reasoning> for ReasoningField {
+    fn from(reasoning: Reasoning) -> Self {
+        Self {
+            reasoning: ReasoningConfig {
+                effort: match reasoning {
+                    Reasoning::Max => ReasoningEffort::Xhigh,
+                    Reasoning::Medium => ReasoningEffort::Medium,
+                    Reasoning::Low => ReasoningEffort::Low,
+                    Reasoning::None => ReasoningEffort::None,
+                },
+            },
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -97,5 +111,6 @@ struct Choice {
 struct Delta {
     role: Option<Role>,
     content: Option<String>,
+    #[serde(alias = "reasoning_content")]
     reasoning: Option<String>,
 }

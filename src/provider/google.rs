@@ -1,7 +1,7 @@
 use crate::model::Gemini;
-use crate::protocol::Serves;
 use crate::protocol::generate_content::GenerateContent;
 use crate::protocol::interaction::Interaction;
+use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 
 pub struct Google;
@@ -12,12 +12,16 @@ impl Provider for Google {
 }
 
 impl Serves<GenerateContent> for Google {
+    type Reasoning = ReasoningPlaceholder;
+
     fn url(model: &str) -> String {
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent")
     }
 }
 
 impl Serves<Interaction> for Google {
+    type Reasoning = ReasoningPlaceholder;
+
     fn url(_: &str) -> String {
         "https://generativelanguage.googleapis.com/v1beta/interactions".to_string()
     }

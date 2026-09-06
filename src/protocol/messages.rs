@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct Messages;
 
 impl Protocol for Messages {
-    type Request = Request;
+    type Request<R: Serialize> = Request<R>;
 
-    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
+    fn request<R: Serialize>(model: &'static str, reasoning: R, system: Message, messages: Vec<Message>) -> Self::Request<R> {
         Self::Request {
             model,
             system: system.content,
@@ -23,21 +23,7 @@ impl Protocol for Messages {
                 })
                 .collect(),
             max_tokens: 64000,
-            thinking: match reasoning {
-                Reasoning::Max => Some(ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: 32000,
-                }),
-                Reasoning::Medium => Some(ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: 8000,
-                }),
-                Reasoning::Low => Some(ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: 2000,
-                }),
-                Reasoning::None => None,
-            },
+            reasoning,
             stream: true,
         }
     }
@@ -80,12 +66,13 @@ impl Protocol for Messages {
 }
 
 #[derive(Serialize)]
-pub struct Request {
+pub struct Request<R> {
     model: &'static str,
     system: String,
     messages: Vec<ChatMessage>,
     max_tokens: i32,
-    thinking: Option<ThinkingConfig>,
+    #[serde(flatten)]
+    reasoning: R,
     stream: bool,
 }
 
@@ -136,4 +123,34 @@ enum Delta {
     },
     #[serde(other)]
     Other,
+}
+
+#[derive(Serialize)]
+pub struct ThinkingField {
+    thinking: ThinkingConfig,
+}
+
+impl From<Reasoning> for ThinkingField {
+    fn from(reasoning: Reasoning) -> Self {
+        Self {
+            thinking: match reasoning {
+                Reasoning::Max => ThinkingConfig {
+                    r#type: "enabled",
+                    budget_tokens: Some(32000),
+                },
+                Reasoning::Medium => ThinkingConfig {
+                    r#type: "enabled",
+                    budget_tokens: Some(8000),
+                },
+                Reasoning::Low => ThinkingConfig {
+                    r#type: "enabled",
+                    budget_tokens: Some(2000),
+                },
+                Reasoning::None => ThinkingConfig {
+                    r#type: "disabled",
+                    budget_tokens: None,
+                },
+            },
+        }
+    }
 }

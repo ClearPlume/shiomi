@@ -1,7 +1,7 @@
 use crate::model::{ChatGPT, Claude, DeepSeek, Gemini, Grok, MiMo};
-use crate::protocol::Serves;
-use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::chat_completions::{ReasoningField, ChatCompletions};
 use crate::protocol::responses::Responses;
+use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 
 pub struct OpenRouter;
@@ -12,12 +12,16 @@ impl Provider for OpenRouter {
 }
 
 impl Serves<ChatCompletions> for OpenRouter {
+    type Reasoning = ReasoningField;
+
     fn url(_: &str) -> String {
         "https://openrouter.ai/api/v1/chat/completions".to_string()
     }
 }
 
 impl Serves<Responses> for OpenRouter {
+    type Reasoning = ReasoningPlaceholder;
+
     fn url(_: &str) -> String {
         "https://openrouter.ai/api/v1/responses".to_string()
     }

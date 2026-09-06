@@ -1,8 +1,8 @@
 use crate::error::Error;
 use crate::model::Grok;
-use crate::protocol::chat_completions::ChatCompletions;
+use crate::protocol::chat_completions::{ReasoningField, ChatCompletions};
 use crate::protocol::responses::Responses;
-use crate::protocol::{Serves, json};
+use crate::protocol::{ReasoningPlaceholder, Serves, json};
 use crate::provider::{ModelFor, Provider};
 use crate::stream::StreamBody;
 use serde::Deserialize;
@@ -25,12 +25,16 @@ impl Provider for xAI {
 }
 
 impl Serves<ChatCompletions> for xAI {
+    type Reasoning = ReasoningField;
+
     fn url(_: &str) -> String {
         "https://api.x.ai/v1/chat/completions".to_string()
     }
 }
 
 impl Serves<Responses> for xAI {
+    type Reasoning = ReasoningPlaceholder;
+
     fn url(_: &str) -> String {
         "https://api.x.ai/v1/responses".to_string()
     }

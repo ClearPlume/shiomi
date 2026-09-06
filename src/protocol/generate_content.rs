@@ -1,14 +1,15 @@
 use crate::error::Error;
 use crate::protocol::Protocol;
-use crate::request::{Message, Reasoning};
+use crate::request::Message;
 use crate::stream::Extracted;
+use serde::Serialize;
 
 pub struct GenerateContent;
 
 impl Protocol for GenerateContent {
-    type Request = ();
+    type Request<R: Serialize> = ();
 
-    fn request(model: &'static str, reasoning: Reasoning, system: Message, messages: Vec<Message>) -> Self::Request {
+    fn request<R: Serialize>(model: &'static str, reasoning: R, system: Message, messages: Vec<Message>) -> Self::Request<R> {
         todo!()
     }
 
