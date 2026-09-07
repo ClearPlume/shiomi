@@ -100,7 +100,7 @@ mod tests {
             let field: ThinkingField = Reasoning::Max.into();
             assert_eq!(
                 json::to_string(&field).unwrap(),
-                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}"#
+                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}"#,
             );
         }
 
@@ -109,7 +109,7 @@ mod tests {
             let field: ThinkingField = Reasoning::Medium.into();
             assert_eq!(
                 json::to_string(&field).unwrap(),
-                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}}"#
+                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}}"#,
             );
         }
 
@@ -118,7 +118,7 @@ mod tests {
             let field: ThinkingField = Reasoning::Low.into();
             assert_eq!(
                 json::to_string(&field).unwrap(),
-                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}}"#
+                r#"{"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}}"#,
             );
         }
 
