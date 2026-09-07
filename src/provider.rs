@@ -48,13 +48,18 @@ pub trait Provider: Sized {
             log::trace!("{}", json::to_string(&request)?)
         }
 
-        let response = ureq::post(url)
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("Authorization", format!("Bearer {key}"))
-            .content_type("application/json")
-            .send_json(request)?;
+        let mut req = ureq::post(url).config().http_status_as_error(false).build();
+        let headers = Self::headers(key);
+
+        if log::log_enabled!(log::Level::Trace) {
+            log::trace!("{}", json::to_string(&headers)?);
+        }
+
+        for (key, value) in headers {
+            req = req.header(key, value);
+        }
+
+        let response = req.send_json(request)?;
 
         let status = response.status();
         if !status.is_success() {

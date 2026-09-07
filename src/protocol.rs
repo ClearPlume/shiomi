@@ -3,6 +3,7 @@ use crate::provider::Provider;
 use crate::request::{Message, Reasoning};
 use crate::stream::Extracted;
 use serde::Serialize;
+use std::collections::HashMap;
 
 pub mod chat_completions;
 pub mod generate_content;
@@ -22,6 +23,14 @@ pub trait Serves<P: Protocol>: Provider {
     type Reasoning: Serialize + From<Reasoning>;
 
     fn url(model: &str) -> String;
+
+    fn headers(key: String) -> HashMap<&'static str, String> {
+        let mut headers = HashMap::new();
+        headers.insert("content-type", "application/json".to_string());
+        headers.insert("Authorization", format!("Bearer {key}"));
+        headers
+    }
+
     fn reasoning(reasoning: Reasoning) -> Self::Reasoning {
         reasoning.into()
     }
