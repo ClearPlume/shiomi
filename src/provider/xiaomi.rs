@@ -1,9 +1,11 @@
 use crate::model::MiMo;
-use crate::protocol::chat_completions::{ReasoningField, ChatCompletions};
-use crate::protocol::messages::{Messages, ThinkingField};
+use crate::protocol::chat_completions::{ChatCompletions, ReasoningField};
+use crate::protocol::messages::Messages;
 use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
+use crate::request::Reasoning;
+use serde::Serialize;
 
 pub struct Xiaomi;
 
@@ -41,6 +43,49 @@ impl ModelFor<Xiaomi> for MiMo {
         match self {
             MiMo::Standard => "mimo-v2.5",
             MiMo::Pro => "mimo-v2.5-pro",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ThinkingField {
+    thinking: ThinkingConfig,
+}
+
+#[derive(Serialize)]
+struct ThinkingConfig {
+    r#type: &'static str,
+}
+
+impl From<Reasoning> for ThinkingField {
+    fn from(reasoning: Reasoning) -> Self {
+        Self {
+            thinking: if reasoning == Reasoning::None {
+                ThinkingConfig { r#type: "disabled" }
+            } else {
+                ThinkingConfig { r#type: "enabled" }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    mod messages {
+        use crate::protocol::json;
+        use crate::provider::xiaomi::ThinkingField;
+        use crate::request::Reasoning;
+
+        #[test]
+        fn reasoning() {
+            let field: ThinkingField = Reasoning::Low.into();
+            assert_eq!(json::to_string(&field).unwrap(), r#"{"thinking":{"type":"enabled"}}"#);
+        }
+
+        #[test]
+        fn no_reasoning() {
+            let field: ThinkingField = Reasoning::None.into();
+            assert_eq!(json::to_string(&field).unwrap(), r#"{"thinking":{"type":"disabled"}}"#);
         }
     }
 }

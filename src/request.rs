@@ -3,7 +3,7 @@ use chrono::{DateTime, Local};
 use clap::ValueEnum;
 
 #[allow(unused)]
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum Reasoning {
     Max,
     Medium,
