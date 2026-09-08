@@ -2,7 +2,7 @@ use crate::error::Error;
 use crate::protocol::{Protocol, json};
 use crate::request::{Message, Reasoning};
 use crate::role::Role;
-use crate::stream::{Chunk, Extracted};
+use crate::stream::{Chunk, Extracted, Piece};
 use serde::{Deserialize, Serialize};
 
 pub struct ChatCompletions;
@@ -33,13 +33,23 @@ impl Protocol for ChatCompletions {
             return Ok(Extracted::End);
         }
         let chunk = json::parse::<ResponseChunk>(line)?;
-        let Some(delta) = chunk.choices.first().map(|choice| &choice.delta) else {
+        let Some(delta) = chunk.choices.into_iter().next().map(|choice| choice.delta) else {
             return Ok(Extracted::Skip);
         };
+
+        let mut pieces = Vec::new();
+
+        if let Some(reasoning) = delta.reasoning.filter(|s| !s.is_empty()) {
+            pieces.push(Piece::Reasoning(reasoning));
+        }
+
+        if let Some(content) = delta.content.filter(|s| !s.is_empty()) {
+            pieces.push(Piece::Text(content));
+        }
+
         Ok(Extracted::Chunk(Chunk {
             model: Some(chunk.model),
-            text: delta.content.clone(),
-            reasoning: delta.reasoning.clone(),
+            pieces,
         }))
     }
 }

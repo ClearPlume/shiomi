@@ -2,6 +2,11 @@ use crate::error::Error;
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
 
+pub struct StreamBody {
+    pub reader: BufReader<BodyReader<'static>>,
+    pub chunk_exactor: fn(&str) -> Result<Extracted, Error>,
+}
+
 pub enum Extracted {
     Chunk(Chunk),
     Skip,
@@ -10,13 +15,12 @@ pub enum Extracted {
 
 pub struct Chunk {
     pub model: Option<String>,
-    pub text: Option<String>,
-    pub reasoning: Option<String>,
+    pub pieces: Vec<Piece>,
 }
 
-pub struct StreamBody {
-    pub reader: BufReader<BodyReader<'static>>,
-    pub chunk_exactor: fn(&str) -> Result<Extracted, Error>,
+pub enum Piece {
+    Reasoning(String),
+    Text(String),
 }
 
 impl StreamBody {

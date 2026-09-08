@@ -6,6 +6,7 @@ pub mod prompt;
 pub mod protocol;
 pub mod provider;
 pub mod request;
+pub mod response;
 pub mod role;
 pub mod stream;
 

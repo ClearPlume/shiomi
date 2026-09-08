@@ -3,7 +3,7 @@ use crate::protocol::{Protocol, json};
 use crate::provider::ErrorDetail;
 use crate::request::{Message, Reasoning};
 use crate::role::Role;
-use crate::stream::{Chunk, Extracted};
+use crate::stream::{Chunk, Extracted, Piece};
 use serde::{Deserialize, Serialize};
 
 pub struct Messages;
@@ -34,24 +34,21 @@ impl Protocol for Messages {
                 message: MessageStart { model, .. },
             } => Ok(Extracted::Chunk(Chunk {
                 model: Some(model),
-                text: None,
-                reasoning: None,
+                pieces: Vec::new(),
             })),
 
             Event::ContentBlockDelta {
                 delta: Delta::TextDelta { text, .. },
             } => Ok(Extracted::Chunk(Chunk {
                 model: None,
-                text: Some(text),
-                reasoning: None,
+                pieces: vec![Piece::Text(text)],
             })),
 
             Event::ContentBlockDelta {
                 delta: Delta::ThinkingDelta { thinking, .. },
             } => Ok(Extracted::Chunk(Chunk {
                 model: None,
-                text: None,
-                reasoning: Some(thinking),
+                pieces: vec![Piece::Reasoning(thinking)],
             })),
 
             Event::Error {

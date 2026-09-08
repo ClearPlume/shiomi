@@ -5,7 +5,6 @@ use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves, json};
 use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
-use crate::stream::StreamBody;
 use serde::{Deserialize, Serialize};
 use ureq::Body;
 use ureq::http::Response;
@@ -17,7 +16,7 @@ impl Provider for xAI {
     const NAME: &'static str = "xAI";
     const KEY_ENV: &'static str = "X_AI_API_KEY";
 
-    fn error(response: Response<Body>) -> Result<StreamBody, Error> {
+    fn error(response: Response<Body>) -> Result<crate::response::Response, Error> {
         let status = response.status();
         let body = response.into_body().read_to_string()?;
         let msg = json::parse::<ErrorResponse>(&body).map(|e| e.error).unwrap_or(body);

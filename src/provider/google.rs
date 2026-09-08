@@ -5,7 +5,6 @@ use crate::protocol::generate_content::request::ThinkingField;
 use crate::protocol::interaction::Interaction;
 use crate::protocol::{ReasoningPlaceholder, Serves, json};
 use crate::provider::{ModelFor, Provider};
-use crate::stream::StreamBody;
 use serde::Deserialize;
 use std::collections::HashMap;
 use ureq::Body;
@@ -17,7 +16,7 @@ impl Provider for Google {
     const NAME: &'static str = "Google";
     const KEY_ENV: &'static str = "GOOGLE_API_KEY";
 
-    fn error(response: Response<Body>) -> Result<StreamBody, Error> {
+    fn error(response: Response<Body>) -> Result<crate::response::Response, Error> {
         let status = response.status();
         let body = response.into_body().read_to_string()?;
         let msg = json::parse::<Vec<ErrorResponse>>(&body)

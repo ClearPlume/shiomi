@@ -4,6 +4,7 @@ mod chat_completions {
     use shiomi::provider::Provider;
     use shiomi::provider::deepseek::DS;
     use shiomi::request::Reasoning;
+    use shiomi::response::Delta;
     use shiomi::role::Role::User;
 
     #[test]
@@ -13,7 +14,7 @@ mod chat_completions {
         let stream = DS
             .call::<ChatCompletions, _>(DeepSeek::Flash, Reasoning::Low, vec![User.says("你是谁？")])
             .unwrap();
-        let answered = stream.filter_map(Result::ok).any(|chunk| chunk.text.is_some());
+        let answered = stream.filter_map(Result::ok).any(|delta| matches!(delta, Delta::Text(_)));
         assert!(answered);
     }
 
@@ -24,7 +25,7 @@ mod chat_completions {
         let stream = DS
             .call::<ChatCompletions, _>(DeepSeek::Flash, Reasoning::Max, vec![User.says("你是谁？")])
             .unwrap();
-        let reasoned = stream.filter_map(Result::ok).any(|chunk| chunk.reasoning.is_some());
+        let reasoned = stream.filter_map(Result::ok).any(|delta| matches!(delta, Delta::Reasoning(_)));
         assert!(reasoned);
     }
 
@@ -35,7 +36,7 @@ mod chat_completions {
         let stream = DS
             .call::<ChatCompletions, _>(DeepSeek::Flash, Reasoning::None, vec![User.says("你是谁？")])
             .unwrap();
-        let silent = stream.filter_map(Result::ok).all(|chunk| chunk.reasoning.is_none());
+        let silent = stream.filter_map(Result::ok).all(|delta| !matches!(delta, Delta::Reasoning(_)));
         assert!(silent);
     }
 }
@@ -46,6 +47,7 @@ mod messages {
     use shiomi::provider::Provider;
     use shiomi::provider::deepseek::DS;
     use shiomi::request::Reasoning;
+    use shiomi::response::Delta;
     use shiomi::role::Role::User;
 
     #[test]
@@ -55,7 +57,7 @@ mod messages {
         let stream = DS
             .call::<Messages, _>(DeepSeek::Flash, Reasoning::Low, vec![User.says("你是谁？")])
             .unwrap();
-        let answered = stream.filter_map(Result::ok).any(|chunk| chunk.text.is_some());
+        let answered = stream.filter_map(Result::ok).any(|delta| matches!(delta, Delta::Text(_)));
         assert!(answered);
     }
 
@@ -66,7 +68,7 @@ mod messages {
         let stream = DS
             .call::<Messages, _>(DeepSeek::Flash, Reasoning::Max, vec![User.says("你是谁？")])
             .unwrap();
-        let reasoned = stream.filter_map(Result::ok).any(|chunk| chunk.reasoning.is_some());
+        let reasoned = stream.filter_map(Result::ok).any(|delta| matches!(delta, Delta::Reasoning(_)));
         assert!(reasoned);
     }
 
@@ -77,7 +79,7 @@ mod messages {
         let stream = DS
             .call::<Messages, _>(DeepSeek::Flash, Reasoning::None, vec![User.says("你是谁？")])
             .unwrap();
-        let silent = stream.filter_map(Result::ok).all(|chunk| chunk.reasoning.is_none());
+        let silent = stream.filter_map(Result::ok).all(|delta| !matches!(delta, Delta::Reasoning(_)));
         assert!(silent);
     }
 }

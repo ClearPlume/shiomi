@@ -7,11 +7,11 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use shiomi::error::Error;
 use shiomi::request::Message;
-use shiomi::stream::StreamBody;
+use shiomi::response::Response;
 
 impl<F> Tui<F>
 where
-    F: Fn(Vec<Message>) -> Result<StreamBody, Error> + Send + Sync + 'static,
+    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
 {
     pub fn render(&mut self, frame: &mut Frame) {
         let [title_area, chat_area, input_area, status_area] = frame.area().layout(&Layout::vertical([

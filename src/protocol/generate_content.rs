@@ -4,7 +4,7 @@ mod response;
 use crate::error::Error;
 use crate::protocol::{Protocol, json};
 use crate::request::Message;
-use crate::stream::{Chunk, Extracted};
+use crate::stream::{Chunk, Extracted, Piece};
 use serde::{Deserialize, Serialize};
 
 pub struct GenerateContent;
@@ -26,15 +26,16 @@ impl Protocol for GenerateContent {
             return Ok(Extracted::Skip);
         };
 
-        let (thoughts, texts): (Vec<_>, Vec<_>) = delta.parts.into_iter().partition(|part| part.thought.unwrap_or(false));
-
-        let thought: String = thoughts.into_iter().map(|part| part.text).collect();
-        let text: String = texts.into_iter().map(|part| part.text).collect();
-
         Ok(Extracted::Chunk(Chunk {
             model: Some(chunk.model_version),
-            text: if text.is_empty() { None } else { Some(text) },
-            reasoning: if thought.is_empty() { None } else { Some(thought) },
+            pieces: delta
+                .parts
+                .into_iter()
+                .map(|part| {
+                    let thought = part.thought.unwrap_or(false);
+                    if thought { Piece::Reasoning(part.text) } else { Piece::Text(part.text) }
+                })
+                .collect(),
         }))
     }
 }

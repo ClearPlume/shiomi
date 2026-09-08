@@ -12,8 +12,8 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui_textarea::{TextArea, WrapMode};
 use shiomi::error::Error;
 use shiomi::request::Message;
+use shiomi::response::{Delta, Response};
 use shiomi::role::Role;
-use shiomi::stream::{Chunk, StreamBody};
 use std::fmt::Display;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -21,13 +21,13 @@ use std::time::Instant;
 
 pub struct Tui<F>
 where
-    F: Fn(Vec<Message>) -> Result<StreamBody, Error> + Send + Sync + 'static,
+    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
 {
     provider_name: &'static str,
     model_name: &'static str,
     agent_name: String,
     chat: Arc<F>,
-    streaming: Option<Receiver<Result<Chunk, Error>>>,
+    streaming: Option<Receiver<Result<Delta, Error>>>,
 
     textarea: TextArea<'static>,
     clipboard: Clipboard,
@@ -68,7 +68,7 @@ impl Display for Mode {
 
 impl<F> Tui<F>
 where
-    F: Fn(Vec<Message>) -> Result<StreamBody, Error> + Send + Sync + 'static,
+    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
 {
     pub fn new(provider_name: &'static str, model_name: &'static str, agent_name: String, chat: F) -> Self {
         let mut textarea = styled_textarea();

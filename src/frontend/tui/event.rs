@@ -7,8 +7,8 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use ratatui_textarea::TextArea;
 use shiomi::error::Error;
 use shiomi::request::Message;
+use shiomi::response::{Delta, Response};
 use shiomi::role::Role;
-use shiomi::stream::StreamBody;
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 impl<F> Tui<F>
 where
-    F: Fn(Vec<Message>) -> Result<StreamBody, Error> + Send + Sync + 'static,
+    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
 {
     pub fn events(&mut self) -> Result<(), Error> {
         if event::poll(Duration::from_millis(1000 / 60))? {
@@ -33,8 +33,8 @@ where
 
         if let Some(ref receiver) = self.streaming {
             match receiver.try_recv() {
-                Ok(Ok(chunk)) => {
-                    if let Some(text) = chunk.text {
+                Ok(Ok(delta)) => {
+                    if let Delta::Text(text) = delta {
                         if let Some(last) = self.messages.last_mut() {
                             last.content.push_str(text.as_str());
                             self.recalculate_offsets();
@@ -251,15 +251,15 @@ where
                 }
             };
 
-            for chunk in body {
-                let chunk = match chunk {
-                    Ok(chunk) => chunk,
+            for delta in body {
+                let delta = match delta {
+                    Ok(delta) => delta,
                     Err(e) => {
                         sender.send(Err(e)).expect(r"¯\_(ツ)_/¯");
                         return;
                     }
                 };
-                sender.send(Ok(chunk)).expect(r"¯\_(ツ)_/¯");
+                sender.send(Ok(delta)).expect(r"¯\_(ツ)_/¯");
             }
         });
     }

@@ -24,14 +24,19 @@ pub trait Provider: Sized {
         std::env::var(Self::KEY_ENV).map_err(|_| Error::Config(ConfigError::NotSet(Self::KEY_ENV)))
     }
 
-    fn error(response: Response<Body>) -> Result<StreamBody, Error> {
+    fn error(response: Response<Body>) -> Result<crate::response::Response, Error> {
         let status = response.status();
         let body = response.into_body().read_to_string()?;
         let msg = json::parse::<ErrorResponse>(&body).map(|e| e.error.message).unwrap_or(body);
         Err(Error::Protocol(format!("{status}: {msg}")))
     }
 
-    fn call<P: Protocol, M: ModelFor<Self>>(&self, model: M, reasoning: Reasoning, messages: Vec<Message>) -> Result<StreamBody, Error>
+    fn call<P: Protocol, M: ModelFor<Self>>(
+        &self,
+        model: M,
+        reasoning: Reasoning,
+        messages: Vec<Message>,
+    ) -> Result<crate::response::Response, Error>
     where
         Self: Serves<P>,
     {
@@ -70,7 +75,10 @@ pub trait Provider: Sized {
         log::trace!("{:#?}", response.headers());
         log::trace!("{:#?}", response.body());
 
-        Ok(StreamBody::new(BufReader::new(response.into_body().into_reader()), P::extract))
+        Ok(crate::response::Response::new(StreamBody::new(
+            BufReader::new(response.into_body().into_reader()),
+            P::extract,
+        )))
     }
 }
 
