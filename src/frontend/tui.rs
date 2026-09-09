@@ -7,7 +7,7 @@ use arboard::Clipboard;
 use ratatui::DefaultTerminal;
 use ratatui::layout::Rect;
 use ratatui::prelude::{Line, Stylize};
-use ratatui::text::Text;
+use ratatui::text::{Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui_textarea::{TextArea, WrapMode};
 use shiomi::error::Error;
@@ -130,47 +130,58 @@ where
 
     fn recalculate_offsets(&mut self) {
         self.offsets.clear();
-        let mut line = 0u16;
+        let mut line_height = 0u16;
 
-        for message in &self.messages {
-            self.offsets.push(line);
-            let text = self.message_to_text(message);
-            let h = Paragraph::new(text)
-                .wrap(Wrap { trim: false })
-                // 每行前面的『▎>』『▎ 』『  』
-                .line_count(self.chat_area.width - 2) as u16;
-            line += h;
+        for (index, message) in self.messages.iter().enumerate() {
+            self.offsets.push(line_height);
+            let message_lines = self.message_to_lines(message, index == self.selected, index == self.messages.len() - 1);
+            line_height += Paragraph::new(message_lines).wrap(Wrap { trim: false }).line_count(self.chat_area.width) as u16;
         }
-        self.messages_height = line;
+        self.messages_height = line_height;
     }
 
-    fn message_to_text<'a>(&'a self, message: &'a Message) -> Text<'a> {
-        let mut msg = vec![];
-        match message.role {
-            Role::System => {}
-            Role::User => {
-                msg.push(Line::from(vec![
-                    "You".blue(),
-                    " ".into(),
-                    "/".into(),
-                    " ".into(),
-                    format!("{}", message.timestamp.format("%m-%d %H:%M")).cyan(),
-                ]));
+    fn message_to_lines<'a>(&'a self, message: &'a Message, is_selected: bool, is_last: bool) -> Vec<Line<'a>> {
+        // 初始化
+        let mut lines = Vec::new();
+        let label = match message.role {
+            Role::System => return lines,
+            Role::User => "You".blue(),
+            Role::Assistant => self.agent_name.as_str().magenta(),
+        };
+        let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
+
+        // 对话头
+        lines.push(Line::from(vec![
+            if self.mode == Mode::Select && is_selected {
+                "▎ ".light_blue()
+            } else {
+                "  ".light_blue()
+            },
+            label,
+            " / ".into(),
+            timestamp.cyan(),
+        ]));
+
+        // 正文
+        let prefix = if self.mode == Mode::Select && is_selected {
+            "▎>".light_blue()
+        } else {
+            "  ".light_blue()
+        };
+        lines.extend(prefixed(&message.content, prefix));
+
+        // 消息结尾
+        if is_last {
+            if self.streaming.is_some() {
+                lines.push(Line::from(format!("  {} is talking...", self.agent_name).gray()));
+            } else if let Some(ref e) = self.error {
+                lines.push(Line::from(format!("  ✗ {e}").red().bold()));
             }
-            Role::Assistant => {
-                msg.push(Line::from(vec![
-                    self.agent_name.as_str().magenta(),
-                    " ".into(),
-                    "/".into(),
-                    " ".into(),
-                    format!("{}", message.timestamp.format("%m-%d %H:%M")).cyan(),
-                ]));
-            }
+        } else {
+            lines.push(Line::default());
         }
-        msg.extend(Text::from(message.content.as_str()).lines);
-        // 最后一个消息时，可能是状态或者错误
-        msg.push(Line::default());
-        Text::from(msg)
+
+        lines
     }
 }
 
@@ -179,4 +190,12 @@ fn styled_textarea() -> TextArea<'static> {
     textarea.set_block(Block::new().borders(Borders::ALL));
     textarea.set_wrap_mode(WrapMode::Glyph);
     textarea
+}
+
+fn prefixed<'a>(text: &'a str, prefix: Span<'a>) -> impl Iterator<Item = Line<'a>> {
+    Text::from(text).lines.into_iter().map(move |line| {
+        let mut spans = vec![prefix.clone()];
+        spans.extend(line.spans);
+        Line::from(spans)
+    })
 }

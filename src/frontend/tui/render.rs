@@ -57,37 +57,12 @@ where
     }
 
     fn render_chat(&self, frame: &mut Frame, area: Rect) {
-        let message_num = self.messages.len();
-        let messages: Vec<_> = self.messages.iter().map(|message| self.message_to_text(message)).collect();
         let mut all_lines = vec![];
+        let message_num = self.messages.len();
 
-        for (index, message) in messages.into_iter().enumerate() {
-            let lines = message.lines;
-            let line_num = lines.len();
-            let selected = index == self.selected && self.mode == Mode::Select;
-            let last = index == message_num - 1;
-
-            for (line_index, line) in lines.into_iter().enumerate() {
-                let is_tail = line_index == line_num - 1;
-
-                let mut spans = vec![if selected && !is_tail {
-                    if line_index > 0 { "▎>".light_blue() } else { "▎ ".light_blue() }
-                } else {
-                    "  ".into()
-                }];
-
-                if is_tail && last {
-                    if self.streaming.is_some() {
-                        spans.push(format!("{} is talking...", self.agent_name).gray());
-                    } else if let Some(ref e) = self.error {
-                        spans.push(format!("✗ {e}").red().bold());
-                    }
-                } else if !is_tail {
-                    spans.extend(line.spans);
-                }
-
-                all_lines.push(Line::from(spans));
-            }
+        for (index, message) in self.messages.iter().enumerate() {
+            let message_lines = self.message_to_lines(message, index == self.selected, index == message_num - 1);
+            all_lines.extend(message_lines);
         }
 
         let chat = Paragraph::new(Text::from(all_lines))
