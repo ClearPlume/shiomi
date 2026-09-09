@@ -168,7 +168,11 @@ where
         } else {
             "  ".light_blue()
         };
-        lines.extend(prefixed(&message.content, prefix));
+        if let Some(ref reasoning) = message.reasoning {
+            lines.extend(prefixed(reasoning, vec![prefix.clone(), "| ".into()]).map(|line| line.dark_gray()));
+            lines.push(Line::default());
+        }
+        lines.extend(prefixed(&message.content, vec![prefix]));
 
         // 消息结尾
         if is_last {
@@ -192,9 +196,9 @@ fn styled_textarea() -> TextArea<'static> {
     textarea
 }
 
-fn prefixed<'a>(text: &'a str, prefix: Span<'a>) -> impl Iterator<Item = Line<'a>> {
+fn prefixed<'a>(text: &'a str, prefix: Vec<Span<'a>>) -> impl Iterator<Item = Line<'a>> {
     Text::from(text).lines.into_iter().map(move |line| {
-        let mut spans = vec![prefix.clone()];
+        let mut spans = prefix.clone();
         spans.extend(line.spans);
         Line::from(spans)
     })

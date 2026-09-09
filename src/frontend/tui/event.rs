@@ -34,13 +34,20 @@ where
         if let Some(ref receiver) = self.streaming {
             match receiver.try_recv() {
                 Ok(Ok(delta)) => {
-                    if let Delta::Text(text) = delta {
-                        if let Some(last) = self.messages.last_mut() {
-                            last.content.push_str(text.as_str());
-                            self.recalculate_offsets();
-                            let bottom = self.messages_height.saturating_sub(self.chat_area.height);
-                            self.scroll_offset = bottom;
+                    if let Some(last) = self.messages.last_mut() {
+                        match delta {
+                            Delta::Model(_) => {}
+                            Delta::Reasoning(reasoning_content) => {
+                                last.reasoning.get_or_insert_default().push_str(reasoning_content.as_str());
+                            }
+                            Delta::Text(text) => {
+                                last.content.push_str(text.as_str());
+                            }
+                            Delta::Transition => {}
                         }
+                        self.recalculate_offsets();
+                        let bottom = self.messages_height.saturating_sub(self.chat_area.height);
+                        self.scroll_offset = bottom;
                     }
                 }
                 Ok(Err(e)) => {

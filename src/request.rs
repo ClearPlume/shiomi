@@ -15,6 +15,7 @@ pub enum Reasoning {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    pub reasoning: Option<String>,
     pub timestamp: DateTime<Local>,
 }
 
@@ -23,6 +24,7 @@ impl Message {
         Self {
             role,
             content: content.to_string(),
+            reasoning: None,
             timestamp: Local::now(),
         }
     }
