@@ -85,11 +85,7 @@ where
 
                         self.textarea.clear();
 
-                        self.messages.push(Message {
-                            role: Role::User,
-                            content,
-                            timestamp: Local::now(),
-                        });
+                        self.messages.push(Message::new(Role::User, content));
                         self.recalculate_offsets();
                         self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
                         self.chat();
@@ -210,11 +206,7 @@ where
                         if message.role == Role::User {
                             let role = message.role;
                             self.messages.truncate(self.selected);
-                            self.messages.push(Message {
-                                role,
-                                content,
-                                timestamp: Local::now(),
-                            });
+                            self.messages.push(Message::new(role, content));
                             self.chat();
                         } else {
                             message.content = content;
@@ -236,11 +228,7 @@ where
         let (sender, receiver) = mpsc::channel();
 
         self.streaming = Some(receiver);
-        self.messages.push(Message {
-            role: Role::Assistant,
-            content: "".to_string(),
-            timestamp: Local::now(),
-        });
+        self.messages.push(Message::new(Role::Assistant, ""));
 
         thread::spawn(move || {
             let body = match chat(messages) {

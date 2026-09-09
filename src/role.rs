@@ -1,5 +1,4 @@
 use crate::request::Message;
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
@@ -13,10 +12,6 @@ pub enum Role {
 
 impl Role {
     pub fn says(self, content: &str) -> Message {
-        Message {
-            role: self,
-            content: content.trim().to_string(),
-            timestamp: Local::now(),
-        }
+        Message::new(self, content.trim())
     }
 }

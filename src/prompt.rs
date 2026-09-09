@@ -1,13 +1,11 @@
 use crate::error::{ConfigError, Error};
 use crate::request::Message;
 use crate::role::Role::System;
-use chrono::Local;
 use std::fs;
 use std::path::Path;
 
 pub fn system() -> Result<Message, Error> {
-    let base = std::env::var("PROMPT_PATH")
-        .map_err(|_| Error::Config(ConfigError::NotSet("PROMPT_PATH")))?;
+    let base = std::env::var("PROMPT_PATH").map_err(|_| Error::Config(ConfigError::NotSet("PROMPT_PATH")))?;
     let base = Path::new(&base);
 
     if !base.exists() {
@@ -46,9 +44,5 @@ pub fn system() -> Result<Message, Error> {
         .collect::<Vec<String>>()
         .join("\n\n");
 
-    Ok(Message {
-        role: System,
-        content: system,
-        timestamp: Local::now(),
-    })
+    Ok(Message::new(System, system))
 }

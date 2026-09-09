@@ -17,3 +17,13 @@ pub struct Message {
     pub content: String,
     pub timestamp: DateTime<Local>,
 }
+
+impl Message {
+    pub fn new(role: Role, content: impl ToString) -> Self {
+        Self {
+            role,
+            content: content.to_string(),
+            timestamp: Local::now(),
+        }
+    }
+}
