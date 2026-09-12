@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::stream::{Chunk, Piece, StreamBody};
+use crate::stream::{Chunk, Piece, StopReason, StreamBody};
 
 pub struct Response {
     stream: StreamBody,
@@ -8,6 +8,7 @@ pub struct Response {
     model: Option<String>,
     text: String,
     reasoning: String,
+    stop: Option<StopReason>,
 }
 
 pub enum Delta {
@@ -34,6 +35,7 @@ impl Response {
             model: None,
             text: String::new(),
             reasoning: String::new(),
+            stop: None,
         }
     }
 }
@@ -47,9 +49,15 @@ impl Iterator for Response {
                 return Some(Ok(delta));
             }
 
-            let Chunk { model, pieces } = match self.stream.next()? {
-                Ok(chunk) => chunk,
-                Err(e) => return Some(Err(e)),
+            let Chunk { model, pieces, .. } = match self.stream.next() {
+                None => {
+                    self.stop = self.stream.stop.take();
+                    return None;
+                }
+                Some(chunk) => match chunk {
+                    Ok(chunk) => chunk,
+                    Err(e) => return Some(Err(e)),
+                },
             };
 
             let mut deltas = Vec::new();

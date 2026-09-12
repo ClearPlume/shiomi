@@ -1,31 +1,48 @@
 use crate::error::Error;
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
+use crate::role::Role;
 
 pub struct StreamBody {
     pub reader: BufReader<BodyReader<'static>>,
-    pub chunk_exactor: fn(&str) -> Result<Extracted, Error>,
+    pub chunk_extractor: fn(&str) -> Result<Extracted, Error>,
+    pub stop: Option<StopReason>,
 }
 
+#[derive(PartialEq, Eq, Debug)]
 pub enum Extracted {
     Chunk(Chunk),
     Skip,
-    End,
+    End(StopReason),
 }
 
+#[derive(PartialEq, Eq, Debug)]
+pub enum StopReason {
+    Stop,
+    Length,
+    ContentFilter,
+}
+
+#[derive(PartialEq, Eq, Debug)]
 pub struct Chunk {
     pub model: Option<String>,
+    pub role: Option<Role>,
     pub pieces: Vec<Piece>,
 }
 
+#[derive(PartialEq, Eq, Debug)]
 pub enum Piece {
     Reasoning(String),
     Text(String),
 }
 
 impl StreamBody {
-    pub fn new(reader: BufReader<BodyReader<'static>>, chunk_exactor: fn(&str) -> Result<Extracted, Error>) -> Self {
-        StreamBody { reader, chunk_exactor }
+    pub fn new(reader: BufReader<BodyReader<'static>>, chunk_extractor: fn(&str) -> Result<Extracted, Error>) -> Self {
+        StreamBody {
+            reader,
+            chunk_extractor,
+            stop: None,
+        }
     }
 }
 
@@ -33,6 +50,10 @@ impl Iterator for StreamBody {
     type Item = Result<Chunk, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.stop.is_some() {
+            return None;
+        }
+
         let line = &mut String::new();
         loop {
             line.clear();
@@ -51,10 +72,13 @@ impl Iterator for StreamBody {
                         continue;
                     };
 
-                    match (self.chunk_exactor)(data) {
+                    match (self.chunk_extractor)(data) {
                         Ok(Extracted::Chunk(chunk)) => Some(Ok(chunk)),
                         Ok(Extracted::Skip) => continue,
-                        Ok(Extracted::End) => None,
+                        Ok(Extracted::End(reason)) => {
+                            self.stop = Some(reason);
+                            None
+                        }
                         Err(e) => Some(Err(e)),
                     }
                 }
