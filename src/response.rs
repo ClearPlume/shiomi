@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::stream::{Chunk, Piece, StopReason, StreamBody};
+use crate::stream::{Chunk, Ending, Piece, StreamBody};
 
 pub struct Response {
     stream: StreamBody,
@@ -8,7 +8,7 @@ pub struct Response {
     model: Option<String>,
     text: String,
     reasoning: String,
-    stop: Option<StopReason>,
+    stop: Option<Ending>,
 }
 
 pub enum Delta {
@@ -44,6 +44,10 @@ impl Iterator for Response {
     type Item = Result<Delta, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.stop.is_some() {
+            return None;
+        }
+
         loop {
             if let Some(delta) = self.pending.next() {
                 return Some(Ok(delta));
@@ -56,7 +60,10 @@ impl Iterator for Response {
                 }
                 Some(chunk) => match chunk {
                     Ok(chunk) => chunk,
-                    Err(e) => return Some(Err(e)),
+                    Err(e) => {
+                        self.stop = self.stream.stop.take();
+                        return Some(Err(e));
+                    }
                 },
             };
 

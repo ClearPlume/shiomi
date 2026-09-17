@@ -1,12 +1,12 @@
 use crate::error::Error;
+use crate::role::Role;
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
-use crate::role::Role;
 
 pub struct StreamBody {
     pub reader: BufReader<BodyReader<'static>>,
     pub chunk_extractor: fn(&str) -> Result<Extracted, Error>,
-    pub stop: Option<StopReason>,
+    pub stop: Option<Ending>,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -14,6 +14,12 @@ pub enum Extracted {
     Chunk(Chunk),
     Skip,
     End(StopReason),
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub enum Ending {
+    Reason(StopReason),
+    Failed,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -59,7 +65,10 @@ impl Iterator for StreamBody {
             line.clear();
 
             return match self.reader.read_line(line) {
-                Ok(0) => None,
+                Ok(0) => {
+                    self.stop = Some(Ending::Failed);
+                    Some(Err(Error::Protocol("stream ended without a stop reason".into())))
+                }
                 Ok(_) => {
                     log::debug!("{}\n", line);
                     let line = line.trim();
@@ -76,13 +85,19 @@ impl Iterator for StreamBody {
                         Ok(Extracted::Chunk(chunk)) => Some(Ok(chunk)),
                         Ok(Extracted::Skip) => continue,
                         Ok(Extracted::End(reason)) => {
-                            self.stop = Some(reason);
+                            self.stop = Some(Ending::Reason(reason));
                             None
                         }
-                        Err(e) => Some(Err(e)),
+                        Err(e) => {
+                            self.stop = Some(Ending::Failed);
+                            Some(Err(e))
+                        }
                     }
                 }
-                Err(e) => Some(Err(Error::IO(e))),
+                Err(e) => {
+                    self.stop = Some(Ending::Failed);
+                    Some(Err(Error::IO(e)))
+                }
             };
         }
     }
