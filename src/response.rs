@@ -53,7 +53,7 @@ impl Iterator for Response {
                 return Some(Ok(delta));
             }
 
-            let Chunk { model, pieces, .. } = match self.stream.next() {
+            let Chunk { model, pieces } = match self.stream.next() {
                 None => {
                     self.stop = self.stream.stop.take();
                     return None;

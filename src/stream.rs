@@ -1,5 +1,4 @@
 use crate::error::Error;
-use crate::role::Role;
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
 
@@ -32,7 +31,6 @@ pub enum StopReason {
 #[derive(PartialEq, Eq, Debug)]
 pub struct Chunk {
     pub model: Option<String>,
-    pub role: Option<Role>,
     pub pieces: Vec<Piece>,
 }
 

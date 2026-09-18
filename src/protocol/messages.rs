@@ -31,10 +31,9 @@ impl Protocol for Messages {
     fn extract(line: &str) -> Result<Extracted, Error> {
         match json::parse::<Event>(line)? {
             Event::MessageStart {
-                message: MessageStart { model, role },
+                message: MessageStart { model },
             } => Ok(Extracted::Chunk(Chunk {
                 model: Some(model),
-                role: Some(role),
                 pieces: Vec::new(),
             })),
 
@@ -42,7 +41,6 @@ impl Protocol for Messages {
                 delta: Delta::TextDelta { text, .. },
             } => Ok(Extracted::Chunk(Chunk {
                 model: None,
-                role: None,
                 pieces: vec![Piece::Text(text)],
             })),
 
@@ -50,7 +48,6 @@ impl Protocol for Messages {
                 delta: Delta::ThinkingDelta { thinking, .. },
             } => Ok(Extracted::Chunk(Chunk {
                 model: None,
-                role: None,
                 pieces: vec![Piece::Reasoning(thinking)],
             })),
 
@@ -120,7 +117,6 @@ enum Event {
 
 #[derive(Deserialize)]
 struct MessageStart {
-    role: Role,
     model: String,
 }
 
@@ -177,7 +173,6 @@ mod tests {
     mod chunk {
         use crate::protocol::Protocol;
         use crate::protocol::messages::Messages;
-        use crate::role::Role;
         use crate::stream::{Chunk, Extracted, Piece};
 
         #[test]
@@ -197,7 +192,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: Some("deepseek-v4-flash".to_string()),
-                    role: Some(Role::Assistant),
                     pieces: vec![],
                 }),
             );
@@ -219,7 +213,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: None,
-                    role: None,
                     pieces: vec![Piece::Reasoning("Okay, the user".to_string())],
                 }),
             );
@@ -241,7 +234,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: None,
-                    role: None,
                     pieces: vec![Piece::Text(String::new())],
                 }),
             );

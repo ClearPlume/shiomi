@@ -56,7 +56,6 @@ impl Protocol for ChatCompletions {
 
         Ok(Extracted::Chunk(Chunk {
             model: Some(chunk.model),
-            role: delta.role,
             pieces,
         }))
     }
@@ -129,7 +128,6 @@ struct Choice {
 
 #[derive(Deserialize)]
 struct Delta {
-    role: Option<Role>,
     content: Option<String>,
     #[serde(alias = "reasoning_content")]
     reasoning: Option<String>,
@@ -150,7 +148,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: Some("gpt-5.6-luna".to_string()),
-                    role: None,
                     pieces: vec![Piece::Reasoning("我是".to_string())],
                 }),
             );
@@ -164,7 +161,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: Some("gpt-5.6-luna".to_string()),
-                    role: None,
                     pieces: vec![Piece::Text("。".to_string()),],
                 }),
             );

@@ -41,10 +41,6 @@ impl Protocol for GenerateContent {
 
         Ok(Extracted::Chunk(Chunk {
             model: Some(chunk.model_version),
-            role: delta.role.map(|r| match r {
-                Role::User => crate::role::Role::User,
-                Role::Model => crate::role::Role::Assistant,
-            }),
             pieces: delta
                 .parts
                 .into_iter()
@@ -69,7 +65,6 @@ mod tests {
     mod chunk {
         use crate::protocol::Protocol;
         use crate::protocol::generate_content::GenerateContent;
-        use crate::role::Role;
         use crate::stream::{Chunk, Extracted, Piece};
 
         #[test]
@@ -97,7 +92,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: Some("gemini-3.5-flash-lite".to_string()),
-                    role: Some(Role::Assistant),
                     pieces: vec![Piece::Reasoning("**Initiating Input Analysis**".to_string())],
                 }),
             );
@@ -133,7 +127,6 @@ mod tests {
                 extracted,
                 Extracted::Chunk(Chunk {
                     model: Some("gemini-3.5-flash-lite".to_string()),
-                    role: Some(Role::Assistant),
                     pieces: vec![
                         Piece::Text("你好！我是由 Google 训练的大型语言模型".to_string()),
                         Piece::Text("。请问有什么我可以帮你的吗？".to_string()),
