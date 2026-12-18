@@ -14,6 +14,9 @@ pub enum Error {
 
     #[error("unexpected response: {0}")]
     Protocol(String),
+
+    #[error("{status}: {body}")]
+    Api { status: u16, body: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +26,9 @@ pub enum ConfigError {
 
     #[error("{0} not set")]
     NotSet(&'static str),
+
+    #[error("{0} contains control characters")]
+    Malformed(&'static str),
 
     #[error("{name} does not exist: {path}")]
     NotFound { name: String, path: String },

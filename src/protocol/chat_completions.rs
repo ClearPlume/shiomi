@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct ChatCompletions;
 
 impl Protocol for ChatCompletions {
+    type Cursor = Cursor;
     type Request<R: Serialize> = Request<R>;
 
     fn request<R: Serialize>(model: &'static str, reasoning: R, system: Message, messages: Vec<Message>) -> Self::Request<R> {
@@ -59,6 +60,18 @@ impl Protocol for ChatCompletions {
             pieces,
         }))
     }
+}
+
+#[derive(Default)]
+struct Cursor {
+    current: Option<(Kind, usize)>,
+    calls: Vec<usize>,
+}
+
+enum Kind {
+    Text,
+    Reasoning,
+    Other,
 }
 
 #[derive(Serialize)]

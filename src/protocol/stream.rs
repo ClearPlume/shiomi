@@ -1,18 +1,12 @@
 use crate::error::Error;
+use crate::protocol::{Chunk, Extracted, Protocol, StopReason};
 use std::io::{BufRead, BufReader};
 use ureq::BodyReader;
 
-pub struct StreamBody {
-    pub reader: BufReader<BodyReader<'static>>,
-    pub chunk_extractor: fn(&str) -> Result<Extracted, Error>,
+pub struct StreamBody<P: Protocol> {
+    reader: BufReader<BodyReader<'static>>,
+    cursor: P::Cursor,
     pub stop: Option<Ending>,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-pub enum Extracted {
-    Chunk(Chunk),
-    Skip,
-    End(StopReason),
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -21,36 +15,17 @@ pub enum Ending {
     Failed,
 }
 
-#[derive(PartialEq, Eq, Debug)]
-pub enum StopReason {
-    Stop,
-    Length,
-    ContentFilter,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-pub struct Chunk {
-    pub model: Option<String>,
-    pub pieces: Vec<Piece>,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-pub enum Piece {
-    Reasoning(String),
-    Text(String),
-}
-
-impl StreamBody {
-    pub fn new(reader: BufReader<BodyReader<'static>>, chunk_extractor: fn(&str) -> Result<Extracted, Error>) -> Self {
+impl<P: Protocol> StreamBody<P> {
+    pub fn new(reader: BufReader<BodyReader<'static>>) -> Self {
         StreamBody {
             reader,
-            chunk_extractor,
+            cursor: P::Cursor::default(),
             stop: None,
         }
     }
 }
 
-impl Iterator for StreamBody {
+impl<P: Protocol> Iterator for StreamBody<P> {
     type Item = Result<Chunk, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -79,7 +54,7 @@ impl Iterator for StreamBody {
                         continue;
                     };
 
-                    match (self.chunk_extractor)(data) {
+                    match P::extract(&mut self.cursor, data) {
                         Ok(Extracted::Chunk(chunk)) => Some(Ok(chunk)),
                         Ok(Extracted::Skip) => continue,
                         Ok(Extracted::End(reason)) => {

@@ -1,10 +1,8 @@
 use crate::error::{ConfigError, Error};
-use crate::request::Message;
-use crate::role::Role::System;
 use std::fs;
 use std::path::Path;
 
-pub fn system() -> Result<Message, Error> {
+pub fn briefing() -> Result<String, Error> {
     let base = std::env::var("PROMPT_PATH").map_err(|_| Error::Config(ConfigError::NotSet("PROMPT_PATH")))?;
     let base = Path::new(&base);
 
@@ -44,5 +42,5 @@ pub fn system() -> Result<Message, Error> {
         .collect::<Vec<String>>()
         .join("\n\n");
 
-    Ok(Message::new(System, system))
+    Ok(system)
 }

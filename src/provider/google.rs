@@ -1,31 +1,16 @@
-use crate::error::Error;
 use crate::model::Gemini;
 use crate::protocol::generate_content::GenerateContent;
 use crate::protocol::generate_content::request::ThinkingField;
 use crate::protocol::interaction::Interaction;
-use crate::protocol::{ReasoningPlaceholder, Serves, json};
+use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
-use serde::Deserialize;
-use std::collections::HashMap;
-use ureq::Body;
-use ureq::http::Response;
+use ureq::http::HeaderValue;
 
 pub struct Google;
 
 impl Provider for Google {
     const NAME: &'static str = "Google";
     const KEY_ENV: &'static str = "GOOGLE_API_KEY";
-
-    fn error(response: Response<Body>) -> Result<crate::response::Response, Error> {
-        let status = response.status();
-        let body = response.into_body().read_to_string()?;
-        let msg = json::parse::<Vec<ErrorResponse>>(&body)
-            .ok()
-            .and_then(|v| v.into_iter().next())
-            .map(|e| e.error.message)
-            .unwrap_or(body);
-        Err(Error::Protocol(format!("{status}: {msg}")))
-    }
 }
 
 impl Serves<GenerateContent> for Google {
@@ -35,10 +20,13 @@ impl Serves<GenerateContent> for Google {
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse")
     }
 
-    fn headers(key: String) -> HashMap<&'static str, String> {
-        let mut headers = HashMap::new();
-        headers.insert("content-type", "application/json".to_string());
-        headers.insert("x-goog-api-key", key);
+    fn headers(key: String) -> Vec<(&'static str, HeaderValue)> {
+        let mut headers = Vec::new();
+
+        let mut auth = HeaderValue::from_str(key.as_str()).expect(r"¯\_(ツ)_/¯");
+        auth.set_sensitive(true);
+        headers.push(("x-goog-api-key", auth));
+
         headers
     }
 }
@@ -59,14 +47,4 @@ impl ModelFor<Google> for Gemini {
             Gemini::Pro => "gemini-3.1-pro-preview",
         }
     }
-}
-
-#[derive(Deserialize)]
-struct ErrorResponse {
-    error: ErrorDetail,
-}
-
-#[derive(Deserialize)]
-struct ErrorDetail {
-    message: String,
 }

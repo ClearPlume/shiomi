@@ -1,12 +1,17 @@
 use crate::error::Error;
 use crate::protocol::{Protocol, json};
-use crate::provider::ErrorDetail;
 use crate::request::{Message, Reasoning};
 use crate::role::Role;
 use crate::stream::{Chunk, Extracted, Piece, StopReason};
 use serde::{Deserialize, Serialize};
 
 pub struct Messages;
+
+#[derive(Deserialize)]
+pub struct ErrorDetail {
+    pub r#type: String,
+    pub message: String,
+}
 
 impl Protocol for Messages {
     type Request<R: Serialize> = Request<R>;
