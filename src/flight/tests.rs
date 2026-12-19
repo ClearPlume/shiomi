@@ -48,6 +48,10 @@ impl Protocol for Script {
 
 fn response(script: &str) -> Response<Script> {
     let data: String = script.split_whitespace().map(|token| format!("data: {token}\n\n")).collect();
+    sse(data)
+}
+
+fn sse<P: Protocol>(data: String) -> Response<P> {
     let body = ureq::Body::builder().data(data);
     Response::new(StreamBody::new(BufReader::new(body.into_reader())))
 }
@@ -167,4 +171,39 @@ fn cancellation_and_request_failure_keep_previous_burns() {
     let failed = receive::<Script>(aborted, Err(Error::Protocol("broken".into())), &Recorder::default()).unwrap();
     assert!(matches!(failed.landing, Some((Landing::Failed(msg), _)) if msg.contains("broken")));
     assert_eq!(failed.trajectory.len(), 1);
+}
+
+#[test]
+fn messages_preserves_distinct_text_blocks_for_editing() {
+    use crate::protocol::messages::Messages;
+    let response = sse::<Messages>(
+        r#"data: {"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"甲"}}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"乙"}}
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+"#
+        .into(),
+    );
+    let pilot = Recorder::default();
+    let turn = receive(launch(), Ok(response), &pilot).unwrap();
+    assert!(matches!(&pilot.events.borrow()[..],[Delta::Text(a),Delta::Text(b)] if a=="甲" && b=="乙"));
+    let output = &turn.trajectory[0].output;
+    assert_eq!(output.len(), 2);
+    assert!(matches!(&output[0].content,Content::Text(t) if t=="甲"));
+    assert!(matches!(&output[1].content,Content::Text(t) if t=="乙"));
+}
+
+#[test]
+fn a_final_delta_is_delivered_before_length_landing() {
+    use crate::protocol::chat_completions::ChatCompletions;
+    let response = sse::<ChatCompletions>(
+        r#"data: {"choices":[{"delta":{"content":"最后"},"finish_reason":"length"}]}
+"#
+        .into(),
+    );
+    let pilot = Recorder::default();
+    let turn = receive(launch(), Ok(response), &pilot).unwrap();
+    assert!(matches!(&pilot.events.borrow()[..],[Delta::Text(t)] if t=="最后"));
+    assert!(matches!(turn.landing, Some((Landing::Length, _))));
+    assert_eq!(turn.trajectory[0].stop, StopReason::Length);
+    assert!(matches!(&turn.trajectory[0].output[0].content,Content::Text(t) if t=="最后"));
 }

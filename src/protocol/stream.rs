@@ -56,6 +56,10 @@ impl<P: Protocol> Iterator for StreamBody<P> {
 
                     match P::extract(&mut self.cursor, data) {
                         Ok(Extracted::Chunk(chunk)) => Some(Ok(chunk)),
+                        Ok(Extracted::Final(chunk, reason)) => {
+                            self.stop = Some(Ending::Reason(reason));
+                            Some(Ok(chunk))
+                        }
                         Ok(Extracted::Skip) => continue,
                         Ok(Extracted::End(reason)) => {
                             self.stop = Some(Ending::Reason(reason));

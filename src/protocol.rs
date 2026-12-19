@@ -1,7 +1,9 @@
 use crate::error::Error;
+use crate::program::content::Content;
 use crate::program::launch::Launch;
 use crate::provider::Provider;
 use crate::request::Reasoning;
+use crate::role::Role;
 use crate::tool::ToolSpec;
 use serde::Serialize;
 use serde_json::Value;
@@ -29,10 +31,13 @@ pub trait Protocol {
         launches: impl IntoIterator<Item = &'a Launch>,
     ) -> Self::Request<R>;
     fn extract(cursor: &mut Self::Cursor, line: &str) -> Result<Extracted, Error>;
-    fn tool_identify(id: Option<&String>, name: &String) -> String;
+    fn tool_identify(_id: Option<&String>, _name: &String) -> String {
+        unimplemented!("text protocols do not emit tool calls")
+    }
 }
 
-pub trait Serves<P: Protocol>: Provider {
+// Providers can declare endpoints before a codec exists. Craft still requires P: Protocol.
+pub trait Serves<P>: Provider {
     const MODEL_SWITCH: bool = false;
 
     type Reasoning: Serialize + From<Reasoning>;
@@ -52,8 +57,10 @@ pub trait Serves<P: Protocol>: Provider {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub enum Extracted {
     Chunk(Chunk),
+    Final(Chunk, StopReason),
     Skip,
     End(StopReason),
 }
@@ -65,16 +72,19 @@ pub enum StopReason {
     ContentFilter,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Chunk {
     pub model: Option<String>,
     pub pieces: Vec<Piece>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Piece {
     pub index: usize,
     pub kind: PieceKind,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum PieceKind {
     Reasoning(String),
     Text(String),
@@ -89,5 +99,66 @@ pub struct ReasoningPlaceholder;
 impl From<Reasoning> for ReasoningPlaceholder {
     fn from(_: Reasoning) -> Self {
         Self
+    }
+}
+
+// The legacy text protocols send the answer, not the local reasoning summary.
+#[derive(Serialize)]
+struct ChatMessage {
+    role: Role,
+    content: String,
+}
+
+fn messages<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator<Item = ChatMessage> {
+    launches.into_iter().flat_map(|launch| {
+        let user = ChatMessage {
+            role: Role::User,
+            content: launch.directive.clone(),
+        };
+        let answers = launch.trajectory.iter().filter_map(|burn| {
+            let content: String = burn
+                .output
+                .iter()
+                .filter_map(|element| match &element.content {
+                    Content::Text(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            (!content.is_empty()).then_some(ChatMessage {
+                role: Role::Assistant,
+                content,
+            })
+        });
+        std::iter::once(user).chain(answers)
+    })
+}
+
+// Without a wire index, consecutive fragments of the same kind form one element.
+#[derive(Default)]
+pub struct TextCursor {
+    current: Option<std::mem::Discriminant<PieceKind>>,
+    index: usize,
+}
+
+impl TextCursor {
+    fn piece(&mut self, index: Option<usize>, kind: PieceKind) -> Piece {
+        let next = std::mem::discriminant(&kind);
+        if let Some(index) = index {
+            self.index = index;
+        } else if self.current.is_some_and(|prev| prev != next) {
+            self.index += 1;
+        }
+        self.current = Some(next);
+        Piece { index: self.index, kind }
+    }
+}
+
+impl Chunk {
+    fn extracted(self, stop: Option<StopReason>) -> Extracted {
+        match stop {
+            Some(reason) if self.pieces.is_empty() => Extracted::End(reason),
+            Some(reason) => Extracted::Final(self, reason),
+            None => Extracted::Chunk(self),
+        }
     }
 }

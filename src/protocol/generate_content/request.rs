@@ -1,5 +1,6 @@
+use crate::protocol::ChatMessage;
 use crate::protocol::generate_content::Role;
-use crate::request::{Message, Reasoning};
+use crate::request::Reasoning;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -17,8 +18,8 @@ pub struct Content {
     pub role: Option<Role>,
 }
 
-impl From<Message> for Content {
-    fn from(message: Message) -> Self {
+impl From<ChatMessage> for Content {
+    fn from(message: ChatMessage) -> Self {
         Self {
             parts: vec![Part { text: message.content }],
             role: match message.role {
