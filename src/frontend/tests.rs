@@ -237,13 +237,13 @@ fn editing_after_a_call_keeps_its_reasoning_and_signatures() {
     let burn = &s.program().launches[0].trajectory[0];
     assert_eq!(
         json!(burn.output),
-        json!([text("我查下日志"), thought("B", "b"), saved_tool, text("已查到")])
+        json!([thought("A", "a"), text("我查下日志"), thought("B", "b"), saved_tool, text("已查到")])
     );
     assert_eq!(json!(burn.results), json!([saved_result]));
 }
 
 #[test]
-fn editing_removes_only_the_adjacent_reasoning_run() {
+fn editing_keeps_adjacent_reasoning_and_signatures_in_the_next_request() {
     let mut p = program();
     let mut l = launch("选择");
     l.trajectory.push(Burn {
@@ -266,6 +266,12 @@ fn editing_removes_only_the_adjacent_reasoning_run() {
     let (seen, _) = rx.try_recv().unwrap();
     assert_eq!(
         seen[0]["trajectory"][0]["output"],
-        json!([thought("前文", "a"), text("选项"), text("看 B")])
+        json!([
+            thought("前文", "a"),
+            text("选项"),
+            thought("我想", "b"),
+            thought("看 A", "c"),
+            text("看 B")
+        ])
     );
 }

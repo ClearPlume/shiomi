@@ -41,8 +41,9 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
         tui.key(key(code));
     }
     assert!(!tui.session.busy());
-    assert_eq!(tui.messages.len(), 2);
-    assert_eq!(tui.messages[1].content, "答案改");
+    assert_eq!(tui.messages.len(), 3);
+    assert_eq!(tui.messages[1].content, "思考");
+    assert_eq!(tui.messages[2].content, "答案改");
     assert_eq!(rx.try_iter().count(), 1);
     for code in [Char('续'), Enter] {
         tui.key(key(code));
@@ -50,8 +51,10 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     settle(&mut tui);
     let (seen, question) = rx.try_recv().unwrap();
     assert_eq!(question, "续");
-    assert!(seen.to_string().contains("答案改"));
-    assert!(!seen.to_string().contains("sig"));
+    let output = &seen[0]["trajectory"][0]["output"];
+    assert_eq!(output[0]["content"]["Reasoning"], "思考");
+    assert_eq!(output[0]["echo"], "sig");
+    assert_eq!(output[1]["content"]["Text"], "答案改");
     for code in [Esc, Home, Enter, Char('改'), Enter] {
         tui.key(key(code));
     }

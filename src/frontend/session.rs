@@ -131,12 +131,6 @@ impl<F: Fly> Session<F> {
             return Err(invalid());
         };
         *current = text;
-        // A tool call owns its preceding reasoning even if more text follows.
-        let start = output[..element]
-            .iter()
-            .rposition(|e| !matches!(e.content, Content::Reasoning(_)))
-            .map_or(0, |i| i + 1);
-        output.drain(start..element);
         launch.trajectory.truncate(burn + 1);
         launch.landing = Some((Landing::Stop, chrono::Local::now()));
         launches.truncate(turn + 1);
