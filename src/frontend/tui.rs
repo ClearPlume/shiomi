@@ -2,8 +2,10 @@ mod event;
 mod hint;
 mod render;
 
+use super::session::{Fly, Session};
 use crate::frontend::tui::hint::HintLevel;
 use arboard::Clipboard;
+use chrono::{DateTime, Local};
 use ratatui::DefaultTerminal;
 use ratatui::layout::Rect;
 use ratatui::prelude::{Line, Stylize};
@@ -11,27 +13,39 @@ use ratatui::text::{Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui_textarea::{TextArea, WrapMode};
 use shiomi::error::Error;
-use shiomi::request::Message;
-use shiomi::response::{Delta, Response};
-use shiomi::role::Role;
+use shiomi::flight::response::Delta;
+use shiomi::program::{content::Content, launch::Landing};
 use std::fmt::Display;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
-pub struct Tui<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
-    provider_name: &'static str,
-    model_name: &'static str,
-    agent_name: String,
-    chat: Arc<F>,
-    streaming: Option<Receiver<Result<Delta, Error>>>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Directive(usize),
+    Text(usize, usize, usize),
+}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    User,
+    Text,
+    Reasoning,
+    Tool,
+    Status,
+}
+
+struct Row {
+    kind: Kind,
+    target: Option<Target>,
+    content: String,
+    timestamp: DateTime<Local>,
+}
+
+pub struct Tui<F> {
+    agent_name: String,
+    session: Session<F>,
     textarea: TextArea<'static>,
-    clipboard: Clipboard,
-    messages: Vec<Message>,
+    clipboard: Option<Clipboard>,
+    messages: Vec<Row>,
     messages_height: u16,
     offsets: Vec<u16>,
 
@@ -39,7 +53,6 @@ where
     selected: usize,
     scroll_offset: u16,
     chat_area: Rect,
-    error: Option<Error>,
     hint: Option<(String, HintLevel, Instant)>,
     running: bool,
 }
@@ -66,25 +79,15 @@ impl Display for Mode {
     }
 }
 
-impl<F> Tui<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
-    pub fn new(provider_name: &'static str, model_name: &'static str, agent_name: String, chat: F) -> Self {
+impl<F: Fly> Tui<F> {
+    pub fn new(session: Session<F>, agent_name: String) -> Self {
         let mut textarea = styled_textarea();
         textarea.set_placeholder_text("Write a message...");
-
-        let clipboard = Clipboard::new().expect("Failed to initialize clipboard");
-
-        Self {
-            provider_name,
-            model_name,
+        let mut tui = Self {
+            session,
             agent_name,
-            chat: Arc::new(chat),
-            streaming: None,
-
             textarea,
-            clipboard,
+            clipboard: None,
             messages: Vec::new(),
             messages_height: 0,
             offsets: Vec::new(),
@@ -93,10 +96,81 @@ where
             selected: 0,
             scroll_offset: 0,
             chat_area: Rect::default(),
-            error: None,
             hint: None,
             running: true,
+        };
+        tui.rebuild();
+        tui
+    }
+
+    // Rows are disposable. Only the landed trajectory supplies editable addresses.
+    fn rebuild(&mut self) {
+        self.messages.clear();
+        for (turn, launch) in self.session.program().launches.iter().enumerate() {
+            let timestamp = launch.launched;
+            self.messages.push(Row {
+                kind: Kind::User,
+                target: Some(Target::Directive(turn)),
+                content: launch.directive.clone(),
+                timestamp,
+            });
+            let timestamp = launch.landing.as_ref().map_or(timestamp, |(_, at)| *at);
+            for (b, burn) in launch.trajectory.iter().enumerate() {
+                for (i, element) in burn.output.iter().enumerate() {
+                    let (kind, target, content) = match &element.content {
+                        Content::Text(text) => (Kind::Text, Some(Target::Text(turn, b, i)), text.clone()),
+                        Content::Reasoning(text) => (Kind::Reasoning, None, text.clone()),
+                        Content::ToolCall(call) => (Kind::Tool, None, call.name.clone()),
+                    };
+                    self.messages.push(Row {
+                        kind,
+                        target,
+                        content,
+                        timestamp,
+                    });
+                }
+            }
+            if let Some((landing, _)) = &launch.landing {
+                let content = match landing {
+                    Landing::Stop => continue,
+                    Landing::Length => "达到长度限制".into(),
+                    Landing::ContentFilter => "内容被过滤".into(),
+                    Landing::Aborted => "响应已中止".into(),
+                    Landing::Failed(reason) => format!("失败：{reason}"),
+                };
+                self.messages.push(Row {
+                    kind: Kind::Status,
+                    target: None,
+                    content,
+                    timestamp,
+                });
+            }
         }
+        self.selected = self.messages.len().saturating_sub(1);
+    }
+
+    fn preview(&mut self, delta: Delta) {
+        let (kind, content) = match delta {
+            Delta::Model(_) => return,
+            Delta::Reasoning(s) => (Kind::Reasoning, s),
+            Delta::Text(s) => (Kind::Text, s),
+            Delta::ToolCall { name, .. } => (Kind::Tool, name),
+        };
+        if let Some(last) = self.messages.last_mut().filter(|r| r.kind == kind && kind != Kind::Tool) {
+            last.content.push_str(&content);
+        } else {
+            self.messages.push(Row {
+                kind,
+                content,
+                target: None,
+                timestamp: Local::now(),
+            });
+        }
+    }
+
+    fn bottom(&mut self) {
+        self.recalculate_offsets();
+        self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
     }
 
     pub fn run(mut self) -> Result<(), Error> {
@@ -135,18 +209,21 @@ where
         for (index, message) in self.messages.iter().enumerate() {
             self.offsets.push(line_height);
             let message_lines = self.message_to_lines(message, index == self.selected, index == self.messages.len() - 1);
-            line_height += Paragraph::new(message_lines).wrap(Wrap { trim: false }).line_count(self.chat_area.width) as u16;
+            let height = Paragraph::new(message_lines).wrap(Wrap { trim: false }).line_count(self.chat_area.width);
+            line_height = line_height.saturating_add(u16::try_from(height).unwrap_or(u16::MAX));
         }
         self.messages_height = line_height;
     }
 
-    fn message_to_lines<'a>(&'a self, message: &'a Message, is_selected: bool, is_last: bool) -> Vec<Line<'a>> {
+    fn message_to_lines<'a>(&'a self, message: &'a Row, is_selected: bool, is_last: bool) -> Vec<Line<'a>> {
         // 初始化
         let mut lines = Vec::new();
-        let label = match message.role {
-            Role::System => return lines,
-            Role::User => "You".blue(),
-            Role::Assistant => self.agent_name.as_str().magenta(),
+        let label = match message.kind {
+            Kind::Status => "状态".yellow(),
+            Kind::Tool => "工具".cyan(),
+            Kind::Reasoning => "思考".dark_gray(),
+            Kind::User => "You".blue(),
+            Kind::Text => self.agent_name.as_str().magenta(),
         };
         let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
 
@@ -168,18 +245,14 @@ where
         } else {
             "  ".light_blue()
         };
-        if let Some(ref reasoning) = message.reasoning {
-            lines.extend(prefixed(reasoning, vec![prefix.clone(), "| ".into()]).map(|line| line.dark_gray()));
-            lines.push(Line::default());
+        if message.kind == Kind::Reasoning {
+            lines.extend(prefixed(&message.content, vec![prefix, "| ".into()]).map(|line| line.dark_gray()));
+        } else {
+            lines.extend(prefixed(&message.content, vec![prefix]));
         }
-        lines.extend(prefixed(&message.content, vec![prefix]));
-
-        // 消息结尾
         if is_last {
-            if self.streaming.is_some() {
+            if self.session.busy() {
                 lines.push(Line::from(format!("  {} is talking...", self.agent_name).gray()));
-            } else if let Some(ref e) = self.error {
-                lines.push(Line::from(format!("  ✗ {e}").red().bold()));
             }
         } else {
             lines.push(Line::default());
@@ -203,3 +276,6 @@ fn prefixed<'a>(text: &'a str, prefix: Vec<Span<'a>>) -> impl Iterator<Item = Li
         Line::from(spans)
     })
 }
+
+#[cfg(test)]
+mod tests;

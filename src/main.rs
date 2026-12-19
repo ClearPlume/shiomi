@@ -1,22 +1,21 @@
 mod frontend;
 
 use crate::frontend::one_shot::OneShot;
-use crate::frontend::relay::Relay;
 use crate::frontend::session::{Fly, Session};
 use crate::frontend::tui::Tui;
 use clap::{Parser, ValueEnum};
 use shiomi::error::{ConfigError, Error};
 use shiomi::flight::{Craft, Pilot};
 use shiomi::model::DeepSeek;
-use shiomi::program::launch::Launch;
 use shiomi::program::Program;
+use shiomi::program::launch::Launch;
+use shiomi::prompt;
 use shiomi::protocol::messages::Messages;
 use shiomi::protocol::{Protocol, Serves};
 use shiomi::provider::ModelFor;
 use shiomi::provider::deepseek::DS;
 use shiomi::request::Reasoning;
 use shiomi::store::Opened;
-use shiomi::{prompt, store};
 
 fn main() {
     if let Err(err) = run() {
@@ -55,31 +54,17 @@ fn run() -> Result<(), Error> {
 fn launch<Pv, M, P>(shell: Shell, protocol: P, provider: Pv, model: M, reasoning: Reasoning, agent_name: String) -> Result<(), Error>
 where
     Pv: Serves<P> + Send + Sync + 'static,
-    M: ModelFor<Pv> + Into<&'static str> + Copy + Send + Sync + 'static,
+    M: ModelFor<Pv> + Send + Sync + 'static,
     P: Protocol + Send + Sync + 'static,
 {
-    let path = None;
     let craft = Craft::new(protocol, provider, model, reasoning, vec![]);
     let briefing = prompt::briefing()?;
 
-    let opened = match path {
-        Some(path) => store::open()?,
-        None => Opened::Live(Program::new(craft.binding(), briefing)),
-    };
-
-    let session = Session::open(opened, craft);
-
+    let session = Session::open(Opened::Live(Program::new(craft.binding(), briefing)), craft);
     match shell {
-        Shell::OneShot => OneShot::new(move |messages| provider.call::<P, _>(model, reasoning, messages)).run()?,
-        Shell::Tui => {
-            Tui::new(Pv::NAME, model.into(), agent_name, move |messages| {
-                provider.call::<P, _>(model, reasoning, messages)
-            })
-            .run()?;
-        }
+        Shell::OneShot => OneShot::new(session).run(),
+        Shell::Tui => Tui::new(session, agent_name).run(),
     }
-
-    Ok(())
 }
 
 impl<P, Pv, M> Fly for Craft<P, Pv, M>

@@ -1,41 +1,63 @@
+use super::session::{Fly, Session};
 use shiomi::error::Error;
-use shiomi::request::Message;
-use shiomi::response::{Delta, Response};
-use shiomi::role::Role::*;
-use std::io;
-use std::io::Write;
+use shiomi::flight::response::Delta;
+use shiomi::program::launch::Landing;
+use std::io::{self, Write};
 
-pub struct OneShot<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
-    chat: F,
+pub struct OneShot<F> {
+    session: Session<F>,
 }
 
-impl<F> OneShot<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
-    pub fn new(chat: F) -> Self {
-        Self { chat }
+impl<F: Fly> OneShot<F> {
+    pub fn new(session: Session<F>) -> Self {
+        Self { session }
     }
 
-    pub fn run(self) -> Result<(), Error> {
-        let question = io::read_to_string(io::stdin())?;
-        let body = (self.chat)(vec![User.says(&question)])?;
+    pub fn run(mut self) -> Result<(), Error> {
+        self.respond(io::read_to_string(io::stdin())?, io::stdout().lock())
+    }
 
-        for delta in body {
-            let delta = delta?;
-            match delta {
-                Delta::Model(_) => {}
-                Delta::Reasoning(reasoning) => print!("\x1b[90m{}\x1b[0m", reasoning),
-                Delta::Text(text) => print!("{}", text),
-                Delta::Transition => print!("\n\n"),
+    pub(super) fn respond(&mut self, question: String, mut out: impl Write) -> Result<(), Error> {
+        self.session.send(question, None)?;
+        let mut thinking = None;
+        while self.session.busy() {
+            let Some(delta) = self.session.next_delta(true)? else { continue };
+            let is_reasoning = matches!(delta, Delta::Reasoning(_));
+            if matches!(delta, Delta::Model(_)) {
+                continue;
             }
-            io::stdout().flush()?;
+            if thinking.replace(is_reasoning).is_some_and(|prev| prev != is_reasoning) {
+                write!(out, "\n\n")?;
+            }
+            match delta {
+                Delta::Model(_) => unreachable!(),
+                Delta::Reasoning(text) => write!(out, "\x1b[90m{text}\x1b[0m")?,
+                Delta::Text(text) => write!(out, "{text}")?,
+                Delta::ToolCall { name, .. } => write!(out, "[{name}]")?,
+            }
+            out.flush()?;
         }
-
-        println!();
-        Ok(())
+        writeln!(out)?;
+        match self
+            .session
+            .program()
+            .launches
+            .last()
+            .and_then(|l| l.landing.as_ref())
+            .map(|(state, _)| state)
+        {
+            Some(Landing::Failed(reason)) => Err(Error::Session(reason.clone())),
+            Some(Landing::Aborted) => Err(Error::Session("响应已中止".into())),
+            Some(Landing::Length) => {
+                eprintln!("达到长度限制");
+                Ok(())
+            }
+            Some(Landing::ContentFilter) => {
+                eprintln!("内容被过滤");
+                Ok(())
+            }
+            Some(Landing::Stop) => Ok(()),
+            None => Err(Error::Session("未收到结束状态".into())),
+        }
     }
 }

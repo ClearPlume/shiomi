@@ -1,3 +1,4 @@
+use crate::frontend::session::Fly;
 use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui};
 use ratatui::Frame;
@@ -5,14 +6,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::{Line, Stylize, Text};
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
-use shiomi::error::Error;
-use shiomi::request::Message;
-use shiomi::response::Response;
 
-impl<F> Tui<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
+impl<F: Fly> Tui<F> {
     pub fn render(&mut self, frame: &mut Frame) {
         let [title_area, chat_area, input_area, status_area] = frame.area().layout(&Layout::vertical([
             Constraint::Length(1),
@@ -20,7 +15,10 @@ where
             Constraint::Length(7),
             Constraint::Length(1),
         ]));
-        self.chat_area = chat_area;
+        if self.chat_area != chat_area {
+            self.chat_area = chat_area;
+            self.bottom();
+        }
 
         self.render_title(frame, title_area);
 
@@ -44,11 +42,11 @@ where
         let mode = Line::from(vec!["[".into(), mode.cyan().bold(), "]".into()]);
 
         let model_info = Line::from(vec![
-            self.model_name.gray(),
+            self.session.program().binding.model.as_str().gray(),
             " ".into(),
             "via".gray(),
             " ".into(),
-            self.provider_name.gray(),
+            self.session.program().binding.provider.as_str().gray(),
         ]);
 
         let title = Block::new().title(app_name).title(mode).title(model_info.right_aligned());
@@ -101,15 +99,17 @@ where
         let tokens = self.estimate_tokens();
 
         let hotkey = match self.mode {
+            _ if self.session.busy() => "Ctrl+G: abort",
+            _ if self.session.read_only() => "Read only · Esc: select · q: quit",
             Mode::Insert => "Esc: [Select] · Enter: send · Shift-Enter: newline",
             Mode::Select => "i: [Insert] · Enter: edit message · r: retry · ↑↓: select · Ctrl+↑↓: scroll · q: quit",
-            Mode::Edit(..) => "Esc: [Cancel] · Enter: send · Shift-Enter: newline",
+            Mode::Edit(..) => "Esc: [Cancel] · Enter: save · Shift-Enter: newline",
         };
 
         let statistics = match self.mode {
-            Mode::Insert => Line::from(format!("messages: {messages}, tokens: ~{tokens}")).gray(),
+            Mode::Insert => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
             Mode::Select => Line::from(format!("{} / {messages}", if messages == 0 { 0 } else { self.selected + 1 },)).gray(),
-            Mode::Edit(..) => Line::from(format!("messages: {messages}, tokens: ~{tokens}")).gray(),
+            Mode::Edit(..) => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
         };
 
         let status = Block::new()

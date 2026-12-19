@@ -1,3 +1,5 @@
+use super::{Kind, Row, Target};
+use crate::frontend::session::Fly;
 use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui, styled_textarea};
 use arboard::Clipboard;
@@ -6,59 +8,17 @@ use ratatui::crossterm::event;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui_textarea::TextArea;
 use shiomi::error::Error;
-use shiomi::request::Message;
-use shiomi::response::{Delta, Response};
-use shiomi::role::Role;
-use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, mpsc};
-use std::thread;
 use std::time::Duration;
 
-impl<F> Tui<F>
-where
-    F: Fn(Vec<Message>) -> Result<Response, Error> + Send + Sync + 'static,
-{
+impl<F: Fly> Tui<F> {
     pub fn events(&mut self) -> Result<(), Error> {
         if event::poll(Duration::from_millis(1000 / 60))? {
             match event::read()? {
-                Event::Key(key_event) if key_event.kind == KeyEventKind::Press => match self.mode {
-                    Mode::Insert => self.insert_mode(key_event),
-                    Mode::Select => self.select_mode(key_event),
-                    Mode::Edit(..) => self.edit_mode(key_event),
-                },
-                Event::Resize(..) => self.recalculate_offsets(),
+                Event::Key(key) if key.kind == KeyEventKind::Press => self.key(key),
                 _ => {}
             }
         }
-
-        if let Some(ref receiver) = self.streaming {
-            match receiver.try_recv() {
-                Ok(Ok(delta)) => {
-                    if let Some(last) = self.messages.last_mut() {
-                        match delta {
-                            Delta::Model(_) => {}
-                            Delta::Reasoning(reasoning_content) => {
-                                last.reasoning.get_or_insert_default().push_str(reasoning_content.as_str());
-                            }
-                            Delta::Text(text) => {
-                                last.content.push_str(text.as_str());
-                            }
-                            Delta::Transition => {}
-                        }
-                        self.recalculate_offsets();
-                        let bottom = self.messages_height.saturating_sub(self.chat_area.height);
-                        self.scroll_offset = bottom;
-                    }
-                }
-                Ok(Err(e)) => {
-                    self.streaming = None;
-                    self.error = Some(e);
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.streaming = None,
-            }
-        }
-
+        self.poll_flight();
         if let Some((_, _, created)) = &self.hint {
             if created.elapsed() > Duration::from_secs(5) {
                 self.hint = None;
@@ -66,6 +26,46 @@ where
         }
 
         Ok(())
+    }
+
+    pub(super) fn key(&mut self, key: KeyEvent) {
+        if self.session.busy() && key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g') {
+            self.session.abort();
+            return;
+        }
+        match self.mode {
+            Mode::Insert => self.insert_mode(key),
+            Mode::Select => self.select_mode(key),
+            Mode::Edit(..) => self.edit_mode(key),
+        }
+    }
+
+    pub(super) fn poll_flight(&mut self) {
+        if !self.session.busy() {
+            return;
+        }
+        // Bound work per frame so long streams cannot starve keyboard input.
+        let mut changed = false;
+        for _ in 0..128 {
+            match self.session.next_delta(false) {
+                Ok(Some(delta)) => {
+                    self.preview(delta);
+                    changed = true;
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    self.hint(e, HintLevel::Error);
+                    break;
+                }
+            }
+        }
+        if !self.session.busy() {
+            self.rebuild();
+            changed = true;
+        }
+        if changed {
+            self.bottom();
+        }
     }
 
     fn insert_mode(&mut self, key_event: KeyEvent) {
@@ -83,21 +83,8 @@ where
                     self.textarea.input(key_event);
                 }
                 KeyCode::Enter => {
-                    if self.streaming.is_none() {
-                        let content = self.textarea.lines().join("\n");
-                        if content.is_empty() {
-                            self.hint("输入为空", HintLevel::Warn);
-                            return;
-                        }
-
+                    if self.chat(self.textarea.lines().join("\n"), None) {
                         self.textarea.clear();
-
-                        self.messages.push(Message::new(Role::User, content));
-                        self.recalculate_offsets();
-                        self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
-                        self.chat();
-                    } else {
-                        self.hint("响应尚未结束", HintLevel::Warn);
                     }
                 }
                 _ => {
@@ -115,7 +102,7 @@ where
                 }
                 KeyCode::Down => {
                     let max_scroll = self.messages_height.saturating_sub(self.chat_area.height);
-                    self.scroll_offset = (self.scroll_offset + 1).min(max_scroll);
+                    self.scroll_offset = self.scroll_offset.saturating_add(1).min(max_scroll);
                 }
                 _ => {}
             }
@@ -126,23 +113,24 @@ where
                     self.mode = Mode::Insert;
                     self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
                 }
-                KeyCode::Char('r') => {
-                    let selected = &self.messages[self.selected];
-                    if selected.role == Role::User {
-                        self.messages.truncate(self.selected + 1);
-                        self.chat();
-                    } else {
-                        self.hint("只能重发用户消息", HintLevel::Warn);
+                KeyCode::Char('r') | KeyCode::Enter => {
+                    if self.session.busy() || self.session.read_only() {
+                        self.hint(if self.session.busy() { "响应尚未结束" } else { "会话只读" }, HintLevel::Warn);
+                        return;
                     }
-                }
-                KeyCode::Enter => {
-                    if !self.messages.is_empty() {
+                    let Some(row) = self.messages.get(self.selected) else { return };
+                    if key_event.code == KeyCode::Char('r') {
+                        if let Some(Target::Directive(turn)) = row.target {
+                            self.chat(row.content.clone(), Some(turn));
+                        } else {
+                            self.hint("只能重发用户消息", HintLevel::Warn);
+                        }
+                    } else if row.target.is_some() {
                         let mut editing = styled_textarea();
-                        editing.insert_str(self.messages[self.selected].content.as_str());
-
+                        editing.insert_str(&row.content);
                         self.mode = Mode::Edit(editing);
                     } else {
-                        self.hint("没有可编辑的消息", HintLevel::Info);
+                        self.hint("只能编辑用户输入或模型正文", HintLevel::Info);
                     }
                 }
                 KeyCode::Up => {
@@ -164,7 +152,7 @@ where
                         } else {
                             self.messages_height
                         };
-                        let visible_bottom = self.scroll_offset + self.chat_area.height;
+                        let visible_bottom = self.scroll_offset.saturating_add(self.chat_area.height);
 
                         let selected_top = self.offsets[self.selected];
                         let selected_height = selected_bottom - selected_top;
@@ -180,7 +168,7 @@ where
                 }
                 KeyCode::Home => {
                     self.selected = 0;
-                    self.scroll_offset = self.offsets[self.selected];
+                    self.scroll_offset = 0;
                 }
                 KeyCode::End => {
                     self.selected = self.messages.len().saturating_sub(1);
@@ -208,18 +196,26 @@ where
                 }
                 KeyCode::Enter => {
                     let content = editing.lines().join("\n");
-                    if !content.is_empty() {
-                        let message = &mut self.messages[self.selected];
-                        if message.role == Role::User {
-                            let role = message.role;
-                            self.messages.truncate(self.selected);
-                            self.messages.push(Message::new(role, content));
-                            self.chat();
-                        } else {
-                            message.content = content;
-                            message.timestamp = Local::now();
+                    if content.is_empty() {
+                        return;
+                    }
+                    match self.messages[self.selected].target {
+                        Some(Target::Directive(turn)) => {
+                            if self.chat(content, Some(turn)) {
+                                self.mode = Mode::Insert;
+                            }
                         }
-                        self.mode = Mode::Select;
+                        Some(Target::Text(turn, burn, element)) => {
+                            self.mode = Mode::Insert;
+                            match self.session.edit_text(turn, burn, element, content) {
+                                Ok(()) => {
+                                    self.rebuild();
+                                    self.bottom();
+                                }
+                                Err(e) => self.hint(e, HintLevel::Error),
+                            }
+                        }
+                        None => self.mode = Mode::Select,
                     }
                 }
                 _ => {
@@ -229,38 +225,31 @@ where
         }
     }
 
-    fn chat(&mut self) {
-        let messages = self.messages.clone();
-        let chat = Arc::clone(&self.chat);
-        let (sender, receiver) = mpsc::channel();
-
-        self.streaming = Some(receiver);
-        self.messages.push(Message::new(Role::Assistant, ""));
-
-        thread::spawn(move || {
-            let body = match chat(messages) {
-                Ok(body) => body,
-                Err(e) => {
-                    sender.send(Err(e)).expect(r"¯\_(ツ)_/¯");
-                    return;
-                }
-            };
-
-            for delta in body {
-                let delta = match delta {
-                    Ok(delta) => delta,
-                    Err(e) => {
-                        sender.send(Err(e)).expect(r"¯\_(ツ)_/¯");
-                        return;
-                    }
-                };
-                sender.send(Ok(delta)).expect(r"¯\_(ツ)_/¯");
-            }
+    fn chat(&mut self, content: String, replace: Option<usize>) -> bool {
+        if let Err(e) = self.session.send(content.clone(), replace) {
+            self.hint(e, HintLevel::Warn);
+            return false;
+        }
+        self.rebuild();
+        self.selected = self.messages.len();
+        self.messages.push(Row {
+            kind: Kind::User,
+            target: None,
+            content,
+            timestamp: Local::now(),
         });
+        self.bottom();
+        true
     }
 }
 
-fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Clipboard) -> Option<(&'static str, HintLevel)> {
+fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Option<Clipboard>) -> Option<(&'static str, HintLevel)> {
+    fn access(clipboard: &mut Option<Clipboard>) -> Option<&mut Clipboard> {
+        if clipboard.is_none() {
+            *clipboard = Clipboard::new().ok();
+        }
+        clipboard.as_mut()
+    }
     match key_event.code {
         KeyCode::Char('a') => textarea.select_all(),
         KeyCode::Char('z') => {
@@ -273,6 +262,9 @@ fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Clip
             if !textarea.is_selecting() {
                 return Some(("未选中文本", HintLevel::Info));
             }
+            let Some(clipboard) = access(clipboard) else {
+                return Some(("剪贴板不可用", HintLevel::Error));
+            };
             if c == 'c' {
                 textarea.copy()
             } else {
@@ -283,11 +275,11 @@ fn ctrl_input(textarea: &mut TextArea, key_event: KeyEvent, clipboard: &mut Clip
                 .err()
                 .map(|_| ("剪贴板写入失败", HintLevel::Error));
         }
-        KeyCode::Char('v') => match clipboard.get_text() {
-            Ok(text) => {
+        KeyCode::Char('v') => match access(clipboard).and_then(|c| c.get_text().ok()) {
+            Some(text) => {
                 textarea.insert_str(text);
             }
-            Err(_) => return Some(("剪贴板不可读", HintLevel::Error)),
+            None => return Some(("剪贴板不可读", HintLevel::Error)),
         },
         _ => {}
     }
