@@ -31,6 +31,7 @@ enum Kind {
     Reasoning,
     Tool,
     Status,
+    Failure,
 }
 
 struct Row {
@@ -131,15 +132,15 @@ impl<F: Fly> Tui<F> {
                 }
             }
             if let Some((landing, _)) = &launch.landing {
-                let content = match landing {
+                let (kind, content) = match landing {
                     Landing::Stop => continue,
-                    Landing::Length => "达到长度限制".into(),
-                    Landing::ContentFilter => "内容被过滤".into(),
-                    Landing::Aborted => "响应已中止".into(),
-                    Landing::Failed(reason) => format!("失败：{reason}"),
+                    Landing::Length => (Kind::Status, "达到长度限制".into()),
+                    Landing::ContentFilter => (Kind::Status, "内容被过滤".into()),
+                    Landing::Aborted => (Kind::Status, "响应已中止".into()),
+                    Landing::Failed(reason) => (Kind::Failure, format!("✗ {reason}")),
                 };
                 self.messages.push(Row {
-                    kind: Kind::Status,
+                    kind,
                     target: None,
                     content,
                     timestamp,
@@ -223,7 +224,7 @@ impl<F: Fly> Tui<F> {
             Kind::Tool => "工具".cyan(),
             Kind::Reasoning => "思考".dark_gray(),
             Kind::User => "You".blue(),
-            Kind::Text => self.agent_name.as_str().magenta(),
+            Kind::Text | Kind::Failure => self.agent_name.as_str().magenta(),
         };
         let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
 
@@ -247,6 +248,8 @@ impl<F: Fly> Tui<F> {
         };
         if message.kind == Kind::Reasoning {
             lines.extend(prefixed(&message.content, vec![prefix, "| ".into()]).map(|line| line.dark_gray()));
+        } else if message.kind == Kind::Failure {
+            lines.extend(prefixed(&message.content, vec![prefix]).map(|line| line.red().bold()));
         } else {
             lines.extend(prefixed(&message.content, vec![prefix]));
         }

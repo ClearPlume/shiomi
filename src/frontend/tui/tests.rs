@@ -89,3 +89,25 @@ fn cancelled_preview_disappears_when_the_launch_lands() {
     assert_eq!(tui.messages[1].content, "响应已中止");
     assert!(tui.session.program().launches[0].trajectory.is_empty());
 }
+
+#[test]
+fn failed_request_shows_agent_without_creating_an_answer() {
+    use shiomi::program::launch::Launch;
+    let mut history = program();
+    history.launches.push(Launch {
+        model: "m".into(),
+        directive: "你是谁？".into(),
+        launched: Local::now(),
+        trajectory: vec![],
+        landing: Some((Landing::Failed("402: depleted".into()), Local::now())),
+    });
+    let (s, _rx) = session(Opened::Live(history));
+    let mut tui = Tui::new(s, "Sakura".into());
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| tui.render(f)).unwrap();
+    let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(screen.contains("Sakura / "));
+    assert!(screen.contains("✗ 402: depleted"));
+    assert!(tui.messages[1].target.is_none());
+    assert!(tui.session.program().launches[0].trajectory.is_empty());
+}
