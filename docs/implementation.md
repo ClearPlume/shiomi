@@ -19,7 +19,23 @@
 
 当前仅处理一次模型响应。若 Stop 时还有待处理的工具调用，保留 Burn 并以 Failed 说明工具执行尚未接入，不请求审批、不伪造取消结果。Launch::pending_calls 只查看最后一个 Burn，按 identity 排除已有结果的调用。
 
-以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。具体协议仍需迁移，当前目标只覆盖纯文本对话。前端测试使用模拟 Fly，未连接服务商，也未执行工具。
+以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。Messages、Chat Completions 和 Generate Content 已接通纯文本请求与流式响应。Responses 和 Interaction 仍只有服务商端点声明，不能用于构造 Craft。工具执行尚未接入。
+
+## 纯文本协议如何读写历史
+
+每个 Launch 先产生一条用户输入，每个 Burn 按顺序拼接正文元素，生成一条非空的模型消息。正在发起的 Launch 只有用户输入。思考概述保存在本地，沿用旧版的请求格式，不把思考拼入下一轮正文。
+
+| 协议 | 系统提示 | 响应元素的边界 |
+| --- | --- | --- |
+| Messages | 顶层 system | 使用 content_block_delta 的 index，缺失时按相邻片段类型归组 |
+| Chat Completions | messages 首条 system 消息 | 连续思考或连续正文各自归组 |
+| Generate Content | systemInstruction | 按 parts 顺序处理，连续思考或连续正文各自归组 |
+
+同一帧带有最后一段文字和终止原因时，Extracted::Final 同时交给 StreamBody 两者。前端能收到最后一段，Response 也能在组装 Burn 时保留它。没有终止原因就断流仍然算失败。
+
+[本地 HTTP 测试](../src/frontend/tests/http.rs) 用三种协议各发送两次请求，核对增量、本地历史和改写正文后的下一份 JSON。测试使用本机回环地址和假凭据。若环境设置了 HTTP 代理，需要允许 127.0.0.1 直连。tests 目录中的真实服务商测试默认忽略。
+
+当前 CLI 使用 DeepSeek Flash 和 Messages。配置 AGENT_NAME、PROMPT_PATH、PROMPT_FILES 和 DEEPSEEK_API_KEY 后，可以用 `cargo run --locked -- tui` 进入会话，或将输入通过管道交给 `cargo run --locked -- one-shot`。
 
 ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  path: src/main.rs; offset: 20; limit: 50`。超过 100 个字符时显示前 99 个字符和省略号，原参数保持不变。
 
@@ -57,7 +73,7 @@ finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出
 
 第四个 Chunk 到达时参数还不是完整 JSON；等同一调用的参数片段拼齐再解析。这里的 index 只用于组装本次模型响应，与调用和执行结果之间的 identity 不同。
 
-若第五个 Chunk 尚未到达就收到 Length，保留第四个 Chunk 中的原始参数。若 JSON 解析报告意外到达输入末尾，生成同一 identity 的 Outcome::IncompleteArguments。协议迁移时还需把这条反馈编码到后续请求中。若连接直接断开且没有终止原因，则按断流处理。
+若第五个 Chunk 尚未到达就收到 Length，保留第四个 Chunk 中的原始参数。若 JSON 解析报告意外到达输入末尾，生成同一 identity 的 Outcome::IncompleteArguments。将来接入工具报文时还需把这条反馈编码到后续请求中。若连接直接断开且没有终止原因，则按断流处理。
 
 ## 编辑后的历史
 

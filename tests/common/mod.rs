@@ -1,0 +1,37 @@
+use shiomi::flight::{Craft, Pilot, response::Delta};
+use shiomi::program::{Program, launch::Landing};
+use shiomi::protocol::{Protocol, Serves};
+use shiomi::provider::ModelFor;
+use shiomi::request::Reasoning;
+use shiomi::tool::{ToolCall, Verdict};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Recorder(RefCell<Vec<Delta>>);
+
+impl Pilot for Recorder {
+    fn approve(&self, _: &ToolCall) -> Option<Verdict> {
+        None
+    }
+    fn aborted(&self) -> bool {
+        false
+    }
+    fn telemetry(&self, delta: Delta) {
+        self.0.borrow_mut().push(delta);
+    }
+}
+
+pub fn ask<P: Protocol, V: Serves<P>, M: ModelFor<V>>(protocol: P, provider: V, model: M, reasoning: Reasoning, question: &str) -> Vec<Delta> {
+    shiomi::load_env().unwrap();
+    let craft = Craft::new(protocol, provider, model, reasoning, vec![]);
+    let program = Program::new(craft.binding(), shiomi::prompt::briefing().unwrap());
+    let pilot = Recorder::default();
+    let launch = craft.fly(&program, question.into(), &pilot).unwrap();
+    if let Some((Landing::Failed(reason), _)) = &launch.landing {
+        panic!("{reason}");
+    }
+    assert!(matches!(launch.landing, Some((Landing::Stop, _))));
+    let events = pilot.0.into_inner();
+    assert!(events.iter().any(|d| matches!(d,Delta::Text(text) if !text.is_empty())));
+    events
+}
