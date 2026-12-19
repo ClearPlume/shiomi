@@ -1,5 +1,6 @@
 use crate::error::Error;
-use crate::program::content::Element;
+use crate::program::content::{Content, Element};
+use crate::protocol::StopReason;
 use crate::tool::{ToolCall, ToolResult};
 use chrono::{DateTime, Local};
 use serde::Serialize;
@@ -17,6 +18,7 @@ pub struct Launch {
 pub struct Burn {
     pub served: Option<String>,
     pub output: Vec<Element>,
+    pub stop: StopReason,
     pub results: Vec<ToolResult>,
 }
 
@@ -30,15 +32,24 @@ pub enum Landing {
 }
 
 impl Launch {
-    pub fn land(self, landing: Landing) -> Self {
-        todo!()
+    pub fn land(mut self, landing: Landing) -> Self {
+        self.landing = Some((landing, Local::now()));
+        self
     }
 
     pub fn fail(self, e: Error) -> Result<Self, Error> {
-        todo!()
+        Ok(self.land(Landing::Failed(e.to_string())))
     }
 
-    pub fn pending_calls(&self) -> Option<Vec<ToolCall>> {
-        todo!()
+    /// Calls in the latest burn that have no corresponding result yet.
+    pub fn pending_calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.trajectory.last().into_iter().flat_map(|burn| {
+            burn.output.iter().filter_map(move |element| {
+                let Content::ToolCall(call) = &element.content else {
+                    return None;
+                };
+                (!burn.results.iter().any(|result| result.identity == call.identity)).then_some(call)
+            })
+        })
     }
 }

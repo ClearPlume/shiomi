@@ -39,6 +39,7 @@ pub enum Outcome {
     Denied(Option<String>),
     Aborted,
     Unresolved,
+    IncompleteArguments,
 }
 
 pub enum Verdict {
@@ -53,7 +54,12 @@ pub enum Grant {
 }
 
 impl ToolResult {
-    pub fn new(call: ToolCall, outcome: Outcome) -> Self {
-        todo!()
+    pub fn new(call: &ToolCall, outcome: Outcome) -> Self {
+        Self {
+            identity: call.identity.clone(),
+            id: call.id.clone(),
+            name: call.name.clone(),
+            outcome,
+        }
     }
 }

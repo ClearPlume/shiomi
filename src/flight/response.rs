@@ -1,5 +1,6 @@
 use crate::error::Error;
 use crate::program::content::{Content, Element};
+use crate::program::launch::Burn;
 use crate::protocol::stream::{Ending, StreamBody};
 use crate::protocol::{Chunk, Piece, PieceKind, Protocol};
 use crate::tool::ToolCall;
@@ -11,7 +12,7 @@ pub struct Response<P: Protocol> {
     pending: vec::IntoIter<Delta>,
     model: Option<String>,
     pieces: Vec<Piece>,
-    pub stop: Option<Ending>,
+    stop: Option<Ending>,
 }
 
 pub enum Delta {
@@ -32,63 +33,54 @@ impl<P: Protocol> Response<P> {
         }
     }
 
-    pub fn finish(self) -> (Option<String>, Vec<Element>) {
+    pub fn finish(self) -> Result<Burn, Error> {
+        let stop = match self.stop {
+            Some(Ending::Reason(reason)) => reason,
+            Some(Ending::Failed) => return Err(Error::Protocol("cannot finish a failed response".into())),
+            None => return Err(Error::Protocol("response has not ended".into())),
+        };
         let mut groups = BTreeMap::new();
-
         for Piece { index, kind } in self.pieces {
-            groups.entry(index).or_insert(Vec::new()).push(kind);
+            groups.entry(index).or_insert_with(Vec::new).push(kind);
         }
-
         let output = groups
-            .into_values()
             .into_iter()
-            .map(|group| {
-                let mut content = None;
-                let mut echo = None;
-
-                for piece in group {
-                    match piece {
-                        PieceKind::Reasoning(reasoning) => {
-                            if let Some(Content::Reasoning(ref mut r)) = content {
-                                r.push_str(reasoning.as_str());
-                            } else {
-                                content = Some(Content::Reasoning(reasoning));
-                            }
-                        }
-                        PieceKind::Text(text) => {
-                            if let Some(Content::Text(ref mut t)) = content {
-                                t.push_str(text.as_str());
-                            } else {
-                                content = Some(Content::Text(text));
-                            }
-                        }
-                        PieceKind::ToolCallStart { id, name } => {
-                            content = Some(Content::ToolCall(ToolCall {
-                                identity: P::tool_identify(id.as_ref(), &name),
-                                id,
-                                name,
-                                arguments: String::new(),
-                            }));
-                        }
-                        PieceKind::ToolCallDelta(param) => {
-                            let Some(Content::ToolCall(ref mut call)) = content else {
-                                unreachable!(r"¯\_(ツ)_/¯");
-                            };
-
-                            call.arguments.push_str(&param);
-                        }
-                        PieceKind::Echo(e) => echo = Some(e),
-                    }
-                }
-
-                Element {
-                    content: content.expect(r"¯\_(ツ)_/¯"),
-                    echo,
-                }
-            })
-            .collect();
-        (self.model, output)
+            .map(|(index, pieces)| assemble::<P>(index, pieces))
+            .collect::<Result<_, _>>()?;
+        Ok(Burn {
+            served: self.model,
+            output,
+            stop,
+            results: Vec::new(),
+        })
     }
+}
+
+fn assemble<P: Protocol>(index: usize, pieces: Vec<PieceKind>) -> Result<Element, Error> {
+    let mut content = None;
+    let mut echo = None;
+    for piece in pieces {
+        match (&mut content, piece) {
+            (_, PieceKind::Echo(value)) if echo.is_none() => echo = Some(value),
+            (None, PieceKind::Reasoning(text)) => content = Some(Content::Reasoning(text)),
+            (None, PieceKind::Text(text)) => content = Some(Content::Text(text)),
+            (Some(Content::Reasoning(buf)), PieceKind::Reasoning(text)) | (Some(Content::Text(buf)), PieceKind::Text(text)) => {
+                buf.push_str(&text)
+            }
+            (None, PieceKind::ToolCallStart { id, name }) => {
+                content = Some(Content::ToolCall(ToolCall {
+                    identity: P::tool_identify(id.as_ref(), &name),
+                    id,
+                    name,
+                    arguments: String::new(),
+                }));
+            }
+            (Some(Content::ToolCall(call)), PieceKind::ToolCallDelta(param)) => call.arguments.push_str(&param),
+            _ => return Err(Error::Protocol(format!("unexpected piece for output index {index}"))),
+        }
+    }
+    let content = content.ok_or_else(|| Error::Protocol(format!("missing content for output index {index}")))?;
+    Ok(Element { content, echo })
 }
 
 impl<P: Protocol> Iterator for Response<P> {

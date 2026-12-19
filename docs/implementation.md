@@ -4,11 +4,22 @@
 
 用户可以修改过去的输入，也可以修订模型说过的话。因此历史需要保留“一次用户输入”的边界，也要保留这一轮内每次模型响应的边界。
 
-目标路径：前端把 directive 交给 Session；Craft 用已有 Program 和新的 Launch 构造请求。一次模型响应形成一个 Burn：模型说的话、思考概述和工具调用属于 output，本地执行得到的结果属于 results。若需要工具，结果随下一次请求发给模型，下一次响应形成下一个 Burn。一轮结束后将 Launch 纳入 Program。
+目标路径：前端把 directive 交给 Session；Craft 用已有 Program 和新的 Launch 构造请求。一次模型响应形成一个 Burn：模型说的话、思考概述和工具调用属于 output，工具执行结果或未执行的原因属于 results。若需要工具，结果随下一次请求发给模型，下一次响应形成下一个 Burn。一轮结束后将 Launch 纳入 Program。
 
 ## 现在接到哪里
 
-main 已创建 Session，前端仍走直接调用 provider 的路径。当前正在实现的是中间这段：一次响应如何一边显示，一边留下可编辑的结构化输出。先走通下面的样例，再接回 Craft.fly；一次无工具输入能成为 Program 中的一轮后，再连通工具执行和后续响应。
+当前已接通单次响应到 Launch 的收束。Craft::fly 发起请求，receive 在读取前后检查取消并转发 Delta。Response::finish 只接受已收到终止原因的响应，组装出带 stop 和空 results 的 Burn。Craft 负责补充结果、追加轨迹并结束任务。
+
+| 输入或事件 | 当前轨迹和结束状态 |
+| --- | --- |
+| 纯文本正常结束 | 追加 Burn，Landing::Stop |
+| Length 或 ContentFilter | 追加 Burn，分别以 Length 或 ContentFilter 结束，暂不自动续跑 |
+| 用户取消 | 保留此前完成的 Burn，当前未完成响应不入历史，Landing::Aborted |
+| 请求失败、断流或组装错误 | 保留此前完成的 Burn，当前响应不入历史，Landing::Failed |
+
+当前仅处理一次模型响应。若 Stop 时还有待处理的工具调用，保留 Burn 并以 Failed 说明工具执行尚未接入，不请求审批、不伪造取消结果。Launch::pending_calls 只查看最后一个 Burn，按 identity 排除已有结果的调用。
+
+这些行为由[内存流测试](../src/flight/tests.rs)覆盖。具体协议仍需迁移，工具参数描述的格式化也存在编译错误。Session 提交与编辑、OneShot 和 TUI 接入尚未完成。
 
 ## 手动跑一次 Response
 
@@ -34,12 +45,12 @@ finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出
 
 第四个 Chunk 到达时参数还不是完整 JSON；等同一调用的参数片段拼齐再解析。这里的 index 只用于组装本次模型响应，与调用和执行结果之间的 identity 不同。
 
-当前一步的完成条件：上例的可见增量可以陆续取出，签名不触发展示事件，正常结束时七个 Piece 生成三个 Element。中断时如何处理未拼完的工具参数，是另一条需要单独走的样例。
+若第五个 Chunk 尚未到达就收到 Length，保留第四个 Chunk 中的原始参数。若 JSON 解析报告意外到达输入末尾，生成同一 identity 的 Outcome::IncompleteArguments。协议迁移时还需把这条反馈编码到后续请求中。若连接直接断开且没有终止原因，则按断流处理。
 
 ## 编辑后的历史
 
 - 改 directive：保留此前的 Launch，丢弃本轮旧轨迹和后续 Launch，以新 directive 重新发起。
-- 改模型正文：只改纯文本，移除对应的前置思考 Element，其 echo 随之删除。保留当前 Burn 的工具调用、结果及工具签名，删除后续 Burn 和 Launch，不自动发送请求。
+- 改模型正文：只改纯文本，移除对应的前置思考 Element，其 echo 随之删除。保留当前 Burn 的工具调用、结果及工具签名，删除后续 Burn 和 Launch，保留当前 Burn.stop，以 Landing::Stop 收束，不自动发送请求。
 - 编辑历史不回滚工具副作用。删除一次写文件的记录之后，下次读到的仍是磁盘上的当前内容。
 
 ## 工作笔记：认得类型，却想不起下一行怎么写

@@ -58,7 +58,7 @@ pub enum Extracted {
     End(StopReason),
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(PartialEq, Eq, Debug, Serialize, Clone, Copy)]
 pub enum StopReason {
     Stop,
     Length,

@@ -1,0 +1,170 @@
+use super::*;
+use crate::protocol::{Chunk, Extracted, Piece, PieceKind::*};
+use serde::Serialize;
+use serde_json::json;
+use std::cell::RefCell;
+
+struct Script;
+
+impl Protocol for Script {
+    const NAME: &'static str = "script";
+    type Cursor = ();
+    type Request<R: Serialize> = ();
+
+    fn request<'a, R: Serialize>(_: &str, _: R, _: &str, _: &[ToolSpec], _: impl IntoIterator<Item = &'a Launch>) {
+        unreachable!()
+    }
+
+    fn tool_identify(id: Option<&String>, _: &String) -> String {
+        format!("local-{}", id.unwrap())
+    }
+
+    fn extract(_: &mut (), line: &str) -> Result<Extracted, Error> {
+        let call = |id: &str| ToolCallStart {
+            id: Some(id.into()),
+            name: "read_file".into(),
+        };
+        let pieces = match line {
+            "think" => vec![(0, Reasoning("需要先".into()))],
+            "signed" => vec![(0, Reasoning("读取文件".into())), (0, Echo(json!("signature")))],
+            "say" => vec![(1, Text("我来检查。".into()))],
+            "both" => vec![(1, Text("我来检查。".into())), (2, call("a"))],
+            "open" => vec![(2, ToolCallDelta(r#"{"path":"#.into()))],
+            "close" => vec![(2, ToolCallDelta(r#""a.txt"}"#.into()))],
+            "other" => vec![(3, call("b")), (3, ToolCallDelta("{}".into()))],
+            "echo" => vec![(0, Echo(json!("signature")))],
+            "conflict" => vec![(1, Reasoning("x".into()))],
+            "stop" => return Ok(Extracted::End(StopReason::Stop)),
+            "length" => return Ok(Extracted::End(StopReason::Length)),
+            "filter" => return Ok(Extracted::End(StopReason::ContentFilter)),
+            _ => panic!("unexpected test input {line}"),
+        };
+        Ok(Extracted::Chunk(Chunk {
+            model: Some("served".into()),
+            pieces: pieces.into_iter().map(|(index, kind)| Piece { index, kind }).collect(),
+        }))
+    }
+}
+
+fn response(script: &str) -> Response<Script> {
+    let data: String = script.split_whitespace().map(|token| format!("data: {token}\n\n")).collect();
+    let body = ureq::Body::builder().data(data);
+    Response::new(StreamBody::new(BufReader::new(body.into_reader())))
+}
+
+#[derive(Default)]
+struct Recorder {
+    events: RefCell<Vec<Delta>>,
+    cancel_after_first: bool,
+}
+
+impl Pilot for Recorder {
+    fn approve(&self, _: &ToolCall) -> Option<Verdict> {
+        panic!("unexpected approval request")
+    }
+
+    fn telemetry(&self, delta: Delta) {
+        self.events.borrow_mut().push(delta);
+    }
+
+    fn aborted(&self) -> bool {
+        self.cancel_after_first && !self.events.borrow().is_empty()
+    }
+}
+
+fn launch() -> Launch {
+    Launch {
+        model: "requested".into(),
+        directive: "检查文件".into(),
+        launched: Local::now(),
+        trajectory: vec![],
+        landing: None,
+    }
+}
+
+fn run(script: &str) -> Launch {
+    receive(launch(), Ok(response(script)), &Recorder::default()).unwrap()
+}
+
+#[test]
+fn five_chunks_separate_display_from_history() {
+    let pilot = Recorder::default();
+    let launch = receive(launch(), Ok(response("think signed both open close stop")), &pilot).unwrap();
+    assert!(matches!(&pilot.events.borrow()[..],
+        [Delta::Model(m), Delta::Reasoning(a), Delta::Reasoning(b), Delta::Text(t), Delta::ToolCall { id: Some(id), name }]
+        if m == "served" && a == "需要先" && b == "读取文件" && t == "我来检查。" && id == "a" && name == "read_file"));
+    let burn = &launch.trajectory[0];
+    assert_eq!(burn.served.as_deref(), Some("served"));
+    assert_eq!(burn.output.len(), 3);
+    assert!(matches!(&burn.output[0].content, Content::Reasoning(s) if s == "需要先读取文件"));
+    assert_eq!(burn.output[0].echo, Some(json!("signature")));
+    assert!(matches!(&burn.output[1].content, Content::Text(s) if s == "我来检查。"));
+    let calls: Vec<_> = launch.pending_calls().collect();
+    assert_eq!(calls[0].arguments, r#"{"path":"a.txt"}"#);
+    assert_eq!(calls[0].identity, "local-a");
+    assert!(burn.results.is_empty());
+    assert!(matches!(launch.landing, Some((Landing::Failed(_), _))));
+}
+
+#[test]
+fn text_ends_once_and_preserves_the_generation_reason() {
+    for (script, expected) in [
+        ("say say stop", StopReason::Stop),
+        ("say say length", StopReason::Length),
+        ("say say filter", StopReason::ContentFilter),
+    ] {
+        let launch = run(script);
+        assert_eq!(launch.trajectory.len(), 1);
+        let burn = &launch.trajectory[0];
+        assert_eq!(burn.stop, expected);
+        assert!(matches!(&burn.output[0].content, Content::Text(s) if s == "我来检查。我来检查。"));
+        assert!(matches!(
+            (expected, launch.landing.unwrap().0),
+            (StopReason::Stop, Landing::Stop) | (StopReason::Length, Landing::Length) | (StopReason::ContentFilter, Landing::ContentFilter)
+        ));
+    }
+}
+
+#[test]
+fn length_pairs_incomplete_arguments_with_the_correct_call() {
+    let launch = run("both other open length");
+    assert!(matches!(launch.landing, Some((Landing::Length, _))));
+    let burn = &launch.trajectory[0];
+    assert!(matches!(&burn.output[1].content, Content::ToolCall(c) if c.arguments == r#"{"path":"#));
+    assert_eq!(burn.results.len(), 1);
+    let result = &burn.results[0];
+    assert_eq!(result.identity, "local-a");
+    assert_eq!(result.id.as_deref(), Some("a"));
+    assert!(matches!(result.outcome, Outcome::IncompleteArguments));
+    let pending: Vec<_> = launch.pending_calls().collect();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, "local-b");
+}
+
+#[test]
+fn malformed_or_interrupted_response_never_commits_a_partial_burn() {
+    assert!(response("say stop").finish().is_err());
+    for script in ["say", "say conflict stop", "echo stop", "open stop", "both both stop"] {
+        let launch = run(script);
+        assert!(matches!(launch.landing, Some((Landing::Failed(_), _))), "{script}");
+        assert!(launch.trajectory.is_empty(), "{script}");
+    }
+}
+
+#[test]
+fn cancellation_and_request_failure_keep_previous_burns() {
+    let mut previous = run("say stop");
+    previous.landing = None;
+    let pilot = Recorder {
+        cancel_after_first: true,
+        ..Default::default()
+    };
+    let mut aborted = receive(previous, Ok(response("both stop")), &pilot).unwrap();
+    assert_eq!(pilot.events.borrow().len(), 1);
+    assert!(matches!(aborted.landing, Some((Landing::Aborted, _))));
+    assert_eq!(aborted.trajectory.len(), 1);
+    aborted.landing = None;
+    let failed = receive::<Script>(aborted, Err(Error::Protocol("broken".into())), &Recorder::default()).unwrap();
+    assert!(matches!(failed.landing, Some((Landing::Failed(msg), _)) if msg.contains("broken")));
+    assert_eq!(failed.trajectory.len(), 1);
+}

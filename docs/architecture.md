@@ -46,7 +46,7 @@ index 只在一次模型响应内定位输出元素。调用与执行结果通�
 
 Craft 持有服务商、协议、模型、推理配置和可执行工具。Program 的 binding 记录服务商、协议、模型和工具定义，使一份历史能表明它是在什么条件下产生的。执行时，Pilot 提供三种交互：报告增量、取得工具许可、查询是否中止。Relay 用通道把事件送往前端，并为审批带回决定。OneShot 和 TUI 可以各自安排显示与输入；它们无需解析协议帧。
 
-Session 持有 Program、策略和只读原因。store 的接口区分可继续的会话与绑定不匹配的只读会话。单次响应的退出（Exit）、整轮落定的状态（Landing）和界面收到的增量（Delta）各有读者：例如长度限制会影响本轮为何结束，无需伪装成一段正文。
+Session 持有 Program、策略和只读原因。store 的接口区分可继续的会话与绑定不匹配的只读会话。单次响应流的结束情况（Ending）、模型停止生成的原因（StopReason）、整轮落定的状态（Landing）和界面收到的增量（Delta）各有读者：例如长度限制会影响本轮为何结束，无需伪装成一段正文。
 
 ## 编辑决定下一次请求看到什么
 
@@ -54,8 +54,4 @@ Session 持有 Program、策略和只读原因。store 的接口区分可继续�
 
 删掉写文件的历史不会恢复文件。若文件已从 A 变成 B，下次工具读到的是 B，客户端不把删去的操作补写进模型上下文。具体规则见[可编辑会话设计](design.md)。
 
-## 当前迁移边界
-
-截至 2026-11-19，main 已装配 Craft、Program 和 Session，OneShot 和 TUI 的调用点仍接旧的 provider.call 闭包。旧的 response::Response 和重写中的 flight::response::Response 同时存在，阅读新链路时应看后者。
-
-新 Response::next 已实现“全部保存、部分展示”，不再发出 Transition；drain 和 finish 尚未实现。因此上文的“从片段得到 Element”是已确定的契约，还不是完整可运行的路径。Craft 的工具循环、Launch 的收束、Session 的提交与编辑、store 的实际恢复，以及各协议向新接口的迁移也尚未接成闭环。具体开发位置与手动推演留在[实现笔记](implementation.md)。
+当前迁移进度和各类终止情况的处理见[实现笔记](implementation.md#现在接到哪里)。

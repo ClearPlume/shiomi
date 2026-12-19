@@ -3,9 +3,9 @@ pub mod response;
 use crate::error::Error;
 use crate::flight::response::{Delta, Response};
 use crate::program::content::Content;
-use crate::program::launch::{Burn, Landing, Launch};
+use crate::program::launch::{Landing, Launch};
 use crate::program::{Binding, Program};
-use crate::protocol::stream::{Ending, StreamBody};
+use crate::protocol::stream::StreamBody;
 use crate::protocol::{Protocol, Serves, StopReason, json};
 use crate::provider::ModelFor;
 use crate::request::Reasoning;
@@ -59,7 +59,7 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
         let key = self.provider.key()?;
         let headers = V::headers(key);
 
-        let mut launch = Launch {
+        let launch = Launch {
             model: model_name.to_string(),
             directive,
             launched: Local::now(),
@@ -67,67 +67,11 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
             landing: None,
         };
 
-        let landing = loop {
-            if pilot.aborted() {
-                break Some(Landing::Aborted);
-            }
-
-            let mut response = match self.burn(program, &launch, model_name, &url, &headers) {
-                Ok(response) => response,
-                Err(e) => break Some(Landing::Failed(e.to_string())),
-            };
-
-            let read_error = 'read: {
-                for delta in &mut response {
-                    if pilot.aborted() {
-                        break 'read Some(Landing::Aborted);
-                    }
-
-                    let delta = match delta {
-                        Ok(delta) => delta,
-                        Err(e) => break 'read Some(Landing::Failed(e.to_string())),
-                    };
-
-                    pilot.telemetry(delta);
-                }
-                None
-            };
-
-            if read_error.is_some() {
-                break read_error;
-            }
-
-            let stop = response.stop.take();
-            let (served, output) = response.finish();
-            let results = output
-                .iter()
-                .filter_map(|element| match &element.content {
-                    Content::ToolCall(call) => Some(call),
-                    _ => None,
-                })
-                .map(|call| {
-                    let verdict = pilot.approve(call);
-
-                    ToolResult::new(call.clone(), Outcome::Aborted)
-                })
-                .collect();
-
-            launch.trajectory.push(Burn { served, output, results });
-
-            if let Some(stop) = stop {
-                if matches!(stop, Ending::Reason(StopReason::Stop)) {
-                    break Some(Landing::Stop);
-                }
-            }
-        };
-
-        if let Some(landing) = landing {
-            launch.landing = Some((landing, Local::now()))
-        } else {
-            launch.landing = Some((Landing::Stop, Local::now()));
+        if pilot.aborted() {
+            return Ok(launch.land(Landing::Aborted));
         }
-
-        Ok(launch)
+        let response = self.burn(program, &launch, model_name, &url, &headers);
+        receive(launch, response, pilot)
     }
 
     fn burn(
@@ -175,8 +119,53 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
 
         Ok(Response::new(StreamBody::new(BufReader::new(response.into_body().into_reader()))))
     }
-
-    fn execute(&self, call: &ToolCall, verdict: Verdict) -> Outcome {
-        todo!()
-    }
 }
+
+// Only text turns can run to completion until tool execution is connected.
+fn receive<P: Protocol>(mut launch: Launch, response: Result<Response<P>, Error>, pilot: &impl Pilot) -> Result<Launch, Error> {
+    let mut response = match response {
+        Ok(response) => response,
+        Err(error) => return launch.fail(error),
+    };
+    loop {
+        if pilot.aborted() {
+            return Ok(launch.land(Landing::Aborted));
+        }
+        let delta = response.next();
+        if pilot.aborted() {
+            return Ok(launch.land(Landing::Aborted));
+        }
+        match delta {
+            Some(Ok(delta)) => pilot.telemetry(delta),
+            Some(Err(error)) => return launch.fail(error),
+            None => break,
+        }
+    }
+
+    let mut burn = match response.finish() {
+        Ok(burn) => burn,
+        Err(error) => return launch.fail(error),
+    };
+    let stop = burn.stop;
+    if stop == StopReason::Length {
+        for element in &burn.output {
+            let Content::ToolCall(call) = &element.content else {
+                continue;
+            };
+            if serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments).is_err_and(|error| error.is_eof()) {
+                burn.results.push(ToolResult::new(call, Outcome::IncompleteArguments));
+            }
+        }
+    }
+    launch.trajectory.push(burn);
+    let landing = match stop {
+        StopReason::Length => Landing::Length,
+        StopReason::ContentFilter => Landing::ContentFilter,
+        StopReason::Stop if launch.pending_calls().next().is_some() => Landing::Failed("tool execution is not implemented".into()),
+        StopReason::Stop => Landing::Stop,
+    };
+    Ok(launch.land(landing))
+}
+
+#[cfg(test)]
+mod tests;
