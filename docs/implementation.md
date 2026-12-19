@@ -19,7 +19,9 @@
 
 当前仅处理一次模型响应。若 Stop 时还有待处理的工具调用，保留 Burn 并以 Failed 说明工具执行尚未接入，不请求审批、不伪造取消结果。Launch::pending_calls 只查看最后一个 Burn，按 identity 排除已有结果的调用。
 
-以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。具体协议仍需迁移，工具参数描述的格式化也存在编译错误。前端验证使用临时副本隔离这两处断点，未连接服务商，也未执行工具。
+以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。具体协议仍需迁移，当前目标只覆盖纯文本对话。前端测试使用模拟 Fly，未连接服务商，也未执行工具。
+
+ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  path: src/main.rs; offset: 20; limit: 50`。超过 100 个字符时显示前 99 个字符和省略号，原参数保持不变。
 
 ## 从流式预览到历史
 
