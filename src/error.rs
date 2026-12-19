@@ -1,5 +1,8 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0}")]
+    Session(String),
+
     #[error("configuration error: {0}")]
     Config(#[from] ConfigError),
 

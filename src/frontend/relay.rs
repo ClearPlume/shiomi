@@ -3,8 +3,9 @@ use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
 use shiomi::program::launch::Launch;
 use shiomi::tool::{ToolCall, Verdict};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub enum Event {
     Delta(Delta),
@@ -20,7 +21,39 @@ pub struct Approval {
 
 pub struct Relay {
     tx: Sender<Event>,
-    gone: AtomicBool,
+    gone: Arc<AtomicBool>,
+}
+
+pub struct Flight {
+    pub events: Receiver<Event>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Flight {
+    pub fn abort(&self) {
+        self.gone.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
+impl Relay {
+    pub fn channel() -> (Self, Flight) {
+        let (tx, events) = channel();
+        let gone = Arc::new(AtomicBool::new(false));
+        (Self { tx, gone: gone.clone() }, Flight { events, gone })
+    }
+
+    pub fn finish(self, result: Result<Launch, Error>) {
+        let _ = self.tx.send(match result {
+            Ok(launch) => Event::Landed(launch),
+            Err(error) => Event::Grounded(error),
+        });
+    }
 }
 
 impl Pilot for Relay {

@@ -1,17 +1,20 @@
+use super::relay::{Event, Flight, Relay};
 use crate::frontend::policy::Policies;
 use shiomi::error::Error;
 use shiomi::flight::Pilot;
-use shiomi::program::launch::Launch;
+use shiomi::flight::response::Delta;
 use shiomi::program::Program;
-use shiomi::request::Message;
-use shiomi::response::Response;
+use shiomi::program::content::Content;
+use shiomi::program::launch::{Landing, Launch};
 use shiomi::store::{Mismatch, Opened};
+use std::sync::{Arc, mpsc::TryRecvError};
 
 pub struct Session<F> {
-    pub program: Program,
-    pub read_only: Option<Mismatch>,
+    program: Arc<Program>,
+    read_only: Option<Mismatch>,
     pub policies: Policies,
-    fly: F,
+    fly: Arc<F>,
+    flight: Option<Flight>,
 }
 
 pub trait Fly: Send + Sync + 'static {
@@ -26,10 +29,117 @@ impl<F: Fly> Session<F> {
         };
 
         Self {
-            program,
+            program: Arc::new(program),
             read_only,
             policies: Policies::default(),
-            fly,
+            fly: Arc::new(fly),
+            flight: None,
         }
+    }
+
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    pub fn busy(&self) -> bool {
+        self.flight.is_some()
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only.is_some()
+    }
+
+    pub fn abort(&self) {
+        if let Some(flight) = &self.flight {
+            flight.abort();
+        }
+    }
+
+    fn editable(&mut self) -> Result<&mut Program, Error> {
+        if self.read_only() {
+            return Err(Error::Session("会话只读".into()));
+        }
+        if self.busy() {
+            return Err(Error::Session("响应尚未结束".into()));
+        }
+        Arc::get_mut(&mut self.program).ok_or_else(|| Error::Session("历史仍在使用中".into()))
+    }
+
+    pub fn send(&mut self, directive: String, replace: Option<usize>) -> Result<(), Error> {
+        let program = self.editable()?;
+        if directive.is_empty() {
+            return Err(Error::Session("输入为空".into()));
+        }
+        if let Some(index) = replace {
+            if index >= program.launches.len() {
+                return Err(Error::Session("找不到该轮输入".into()));
+            }
+            program.launches.truncate(index);
+        }
+        let (relay, flight) = Relay::channel();
+        let fly = self.fly.clone();
+        let program = self.program.clone();
+        std::thread::spawn(move || {
+            let result = fly.fly(&program, directive, &relay);
+            // Release the history before the terminal event authorizes a commit.
+            drop(program);
+            relay.finish(result);
+        });
+        self.flight = Some(flight);
+        Ok(())
+    }
+
+    /// OneShot waits for output, while the TUI polls between keyboard events.
+    pub fn next_delta(&mut self, wait: bool) -> Result<Option<Delta>, Error> {
+        let Some(flight) = &self.flight else { return Ok(None) };
+        let event = if wait {
+            flight.events.recv().ok()
+        } else {
+            match flight.events.try_recv() {
+                Ok(event) => Some(event),
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        match event {
+            Some(Event::Delta(delta)) => Ok(Some(delta)),
+            Some(Event::Approval(_)) => {
+                // Dropping the reply sender releases the pilot without granting permission.
+                self.abort();
+                Ok(None)
+            }
+            terminal => {
+                self.flight = None;
+                match terminal {
+                    Some(Event::Landed(launch)) if launch.landing.is_some() => {
+                        self.editable()?.launches.push(launch);
+                        Ok(None)
+                    }
+                    Some(Event::Grounded(error)) => Err(error),
+                    _ => Err(Error::Session("执行结束但未收到落定的 Launch".into())),
+                }
+            }
+        }
+    }
+
+    pub fn edit_text(&mut self, turn: usize, burn: usize, element: usize, text: String) -> Result<(), Error> {
+        let launches = &mut self.editable()?.launches;
+        let invalid = || Error::Session("请选择模型正文".into());
+        let launch = launches.get_mut(turn).ok_or_else(invalid)?;
+        let output = &mut launch.trajectory.get_mut(burn).ok_or_else(invalid)?.output;
+        let Some(Content::Text(current)) = output.get_mut(element).map(|e| &mut e.content) else {
+            return Err(invalid());
+        };
+        *current = text;
+        // A tool call owns its preceding reasoning even if more text follows.
+        let start = output[..element]
+            .iter()
+            .rposition(|e| !matches!(e.content, Content::Reasoning(_)))
+            .map_or(0, |i| i + 1);
+        output.drain(start..element);
+        launch.trajectory.truncate(burn + 1);
+        launch.landing = Some((Landing::Stop, chrono::Local::now()));
+        launches.truncate(turn + 1);
+        Ok(())
     }
 }
