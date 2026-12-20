@@ -11,7 +11,7 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 纯文本架构重构已收尾。OneShot 和 TUI 已接入 Session。三种协议的流式对话和编辑后续聊通过本地 HTTP 测试，真实服务商的成功对话仍待验证。详见[验证范围](docs/implementation.md#收尾验证)。
 
-**下一步直接实现工具核心。** 先看[工具架构](docs/architecture.md#工具定义与运行时调用)、[执行规则](docs/design.md#工具调用的处理规则)和[实现顺序与验收](docs/implementation.md#工具阶段从这里开始)。从 `src/tool.rs` 和 `src/tool/describe.rs` 入手，用内存工具验证类型化参数与结果、默认和自定义摘要、注册时的类型擦除。当前 CLI 仍传空工具列表，下面的工具行为是目标，尚未接通。
+**工具核心已完成，下一步接通 Craft 循环和审批。** 先看[工具架构](docs/architecture.md#工具定义与运行时调用)、[执行规则](docs/design.md#工具调用的处理规则)和[实现顺序与验收](docs/implementation.md#工具阶段从这里开始)。内存工具已验证注册、参数校验、摘要和一次性执行。当前 CLI 仍传空工具列表，从 `src/flight.rs` 的 `fly` 和 `receive` 接续。
 
 首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
 

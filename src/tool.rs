@@ -1,7 +1,8 @@
 pub mod describe;
 
-use crate::tool::describe::ArgumentsInfo;
-use serde::Serialize;
+use crate::tool::describe::{ArgumentsInfo, summary};
+use schemars::{JsonSchema, schema_for};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 #[derive(Serialize, Clone)]
@@ -11,10 +12,99 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 
-pub struct Tool {
+pub trait Tool {
+    const NAME: &'static str;
+    const DESCRIPTION: &'static str;
+
+    type Args: DeserializeOwned + JsonSchema;
+    type Output: Serialize;
+
+    fn invoke(&self, args: Self::Args) -> Result<Self::Output, String>;
+
+    fn describe_args(&self, _args: &Self::Args) -> Option<String> {
+        None
+    }
+
+    fn describe_output(&self, _output: &Self::Output) -> Option<String> {
+        None
+    }
+}
+
+pub struct RegisteredTool {
     pub spec: ToolSpec,
-    invoke: Box<dyn Fn(Value) -> Result<String, String> + Send + Sync>,
-    describe: Box<dyn Fn(&ArgumentsInfo) -> String + Send + Sync>,
+    tool: Box<dyn Prepare + Send + Sync>,
+}
+
+impl RegisteredTool {
+    pub fn new<T: Tool + Send + Sync + 'static>(tool: T) -> Self {
+        Self {
+            spec: ToolSpec {
+                name: T::NAME.into(),
+                description: T::DESCRIPTION.into(),
+                parameters: schema_for!(T::Args).into(),
+            },
+            tool: Box::new(tool),
+        }
+    }
+
+    pub fn prepare(&self, arguments: &str) -> Result<PreparedCall<'_>, Outcome> {
+        let value: Value = serde_json::from_str(arguments).map_err(|error| Outcome::InvalidArguments(error.to_string()))?;
+        // Serde can also deserialize a struct from a positional array.
+        if self.spec.parameters["type"] == "object" && !value.is_object() {
+            return Err(Outcome::InvalidArguments("expected a JSON object".into()));
+        }
+        self.tool.prepare(value).map_err(Outcome::InvalidArguments)
+    }
+}
+
+trait Prepare {
+    fn prepare(&self, value: Value) -> Result<PreparedCall<'_>, String>;
+}
+
+impl<T: Tool> Prepare for T {
+    fn prepare(&self, value: Value) -> Result<PreparedCall<'_>, String> {
+        let args = serde_path_to_error::deserialize(&value).map_err(|error| error.to_string())?;
+        let description = match self.describe_args(&args) {
+            Some(text) => summary(&text),
+            None => ArgumentsInfo::from(value).describe(T::NAME),
+        };
+        Ok(PreparedCall {
+            description,
+            invoke: Box::new(move || {
+                let output = self.invoke(args)?;
+                let detail = match serde_json::to_value(&output).map_err(|error| error.to_string())? {
+                    Value::String(text) => text,
+                    other => other.to_string(),
+                };
+                let description = self.describe_output(&output).as_deref().map(summary).unwrap_or_else(|| summary(&detail));
+                Ok((detail, description))
+            }),
+        })
+    }
+}
+
+/// Holds the validated arguments until approval. Dropping it has no side effects.
+pub struct PreparedCall<'a> {
+    pub description: String,
+    invoke: Box<dyn FnOnce() -> Result<(String, String), String> + 'a>,
+}
+
+impl PreparedCall<'_> {
+    /// Only the outcome belongs in history. The optional summary is for the UI.
+    pub fn resolve(self, verdict: Verdict) -> (Outcome, Option<String>) {
+        let grant = match verdict {
+            Verdict::Deny(note) => return (Outcome::Denied(note), None),
+            Verdict::Allow(grant) => grant,
+        };
+        let (success, detail, description) = match (self.invoke)() {
+            Ok((detail, description)) => (true, detail, description),
+            Err(error) => {
+                let description = summary(&error);
+                (false, error, description)
+            }
+        };
+        (Outcome::Executed { grant, success, detail }, Some(description))
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -33,12 +123,13 @@ pub struct ToolResult {
     pub outcome: Outcome,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub enum Outcome {
     Executed { grant: Grant, success: bool, detail: String },
     Denied(Option<String>),
     Aborted,
     Unresolved,
+    InvalidArguments(String),
     IncompleteArguments,
 }
 
@@ -47,7 +138,7 @@ pub enum Verdict {
     Deny(Option<String>),
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub enum Grant {
     Asked,
     Policy,
@@ -63,3 +154,6 @@ impl ToolResult {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

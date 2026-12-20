@@ -1,3 +1,4 @@
+use serde_json::{Map, Value};
 use std::fmt::{self, Display, Write};
 
 pub enum ArgumentsInfo {
@@ -22,26 +23,48 @@ pub enum ArgumentValue {
 
 const MAX_CHARS: usize = 100;
 
+pub(super) fn summary(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut line: String = chars.by_ref().take(MAX_CHARS).map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
+    if chars.next().is_some() {
+        line.pop();
+        line.push('…');
+    }
+    line
+}
+
 impl ArgumentsInfo {
     pub fn describe(&self, name: &str) -> String {
-        let mut line = String::new();
-        let mut remaining = MAX_CHARS;
-        for part in [name, &self.to_string()] {
-            if part.is_empty() {
-                continue;
-            }
-            let separator = if line.is_empty() { "" } else { "  " };
-            for ch in separator.chars().chain(part.chars()) {
-                if remaining == 0 {
-                    line.pop();
-                    line.push('…');
-                    return line;
-                }
-                line.push(if ch.is_control() { ' ' } else { ch });
-                remaining -= 1;
-            }
+        let args = self.to_string();
+        let separator = if name.is_empty() || args.is_empty() { "" } else { "  " };
+        summary(&format!("{name}{separator}{args}"))
+    }
+}
+
+fn argument_fields(map: Map<String, Value>) -> Vec<ArgumentField> {
+    map.into_iter().map(|(name, value)| ArgumentField { name, value: value.into() }).collect()
+}
+
+impl From<Value> for ArgumentsInfo {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Object(map) => Self::Fields(argument_fields(map)),
+            other => Self::Raw(other.to_string()),
         }
-        line
+    }
+}
+
+impl From<Value> for ArgumentValue {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Boolean(b),
+            Value::Number(n) if n.is_f64() => Self::Decimal(n.to_string()),
+            Value::Number(n) => Self::Integer(n.to_string()),
+            Value::String(text) => Self::String(text),
+            Value::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
+            Value::Object(map) => Self::Object(argument_fields(map)),
+        }
     }
 }
 

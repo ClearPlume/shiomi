@@ -9,7 +9,7 @@ use crate::protocol::stream::StreamBody;
 use crate::protocol::{Protocol, Serves, StopReason, json};
 use crate::provider::ModelFor;
 use crate::request::Reasoning;
-use crate::tool::{Outcome, Tool, ToolCall, ToolResult, ToolSpec, Verdict};
+use crate::tool::{Outcome, RegisteredTool, ToolCall, ToolResult, ToolSpec, Verdict};
 use chrono::Local;
 use std::io::BufReader;
 use std::iter::once;
@@ -26,11 +26,11 @@ pub struct Craft<P, V, M> {
     provider: V,
     model: M,
     reasoning: Reasoning,
-    tools: Vec<Tool>,
+    tools: Vec<RegisteredTool>,
 }
 
 impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
-    pub fn new(protocol: P, provider: V, model: M, reasoning: Reasoning, tools: Vec<Tool>) -> Self {
+    pub fn new(protocol: P, provider: V, model: M, reasoning: Reasoning, tools: Vec<RegisteredTool>) -> Self {
         Self {
             provider,
             model,

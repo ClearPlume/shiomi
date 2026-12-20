@@ -23,13 +23,13 @@
 
 ## 工具阶段从这里开始
 
-下一次从第 1 步开始写代码。上节是纯文本收尾时的现状，下面是待实现的目标。接口草图见[工具定义与运行时调用](architecture.md#工具定义与运行时调用)，行为以[工具调用的处理规则](design.md#工具调用的处理规则)为准。
+第 1 步已完成，下一次从第 2 步开始。接口见[工具定义与运行时调用](architecture.md#工具定义与运行时调用)，行为以[工具调用的处理规则](design.md#工具调用的处理规则)为准。
 
 ### 1. 先用内存工具验证注册和调用
 
-1. 阅读 [tool.rs](../src/tool.rs)、[describe.rs](../src/tool/describe.rs) 和 [Craft 的构造与 binding](../src/flight.rs)。现有 `Tool` 的两个私有闭包分别接受 `Value` 和 `ArgumentsInfo`，还没有注册入口。保留运行时调用能力，增加类型化定义和注册转换，让 Craft 持有注册后的工具。`ToolSpec` 继续供 binding 和协议使用。
-2. 从 `Args` 派生 Schema，建议用 `schemars` 减少参数定义与声明的重复维护。当前 Cargo.toml 尚无此依赖。检查生成的字段、必填项和说明是否与实际反序列化一致。保留调用原文，尽量复用已解析的参数做描述和执行。补上 `Outcome::InvalidArguments`。
-3. 用两个不同参数和结果类型的内存工具放入同一个集合。例如一个无字段参数工具返回字符串，另一个接受路径和可选行数，返回多行正文及行数。验证默认摘要、自定义摘要、中文截断和完整结果。用调用计数确认生成描述、无效参数及拒绝都不会触发执行。第一步无需真实文件、服务商或 MCP。
+[内存测试](../src/tool/tests.rs) 将无参的 Ping 和接受路径、可选行数的 Read 注册给同一个 Craft。`schemars` 从参数类型生成 Schema。运行时用 Serde 校验参数，保留错误字段路径。声明顶层为对象时额外拒绝位置数组，避免 Serde 把 `["a",1]` 当作路径和行数。这里没有执行完整的 JSON Schema 校验。
+
+定位工具后调用 `tool.prepare(&call.arguments)`。失败时可直接用返回的 `Outcome::InvalidArguments` 构造配对结果。成功时用 `prepared.description` 审批，取得决定后调用 `prepared.resolve(verdict)`。返回值中的 Outcome 用于 `ToolResult::new`，可选结果摘要仅供展示。中止时丢弃待执行调用并自行配对 Aborted。默认参数摘要按输入顺序展示字段，字符串结果保留原文，其他结果使用紧凑 JSON。
 
 ### 2. 接通 Craft 循环和审批
 
