@@ -21,6 +21,41 @@
 
 以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。Messages、Chat Completions 和 Generate Content 已接通纯文本请求与流式响应。Responses 和 Interaction 仍只有服务商端点声明，不能用于构造 Craft。工具执行尚未接入。
 
+## 工具阶段从这里开始
+
+下一次从第 1 步开始写代码。上节是纯文本收尾时的现状，下面是待实现的目标。接口草图见[工具定义与运行时调用](architecture.md#工具定义与运行时调用)，行为以[工具调用的处理规则](design.md#工具调用的处理规则)为准。
+
+### 1. 先用内存工具验证注册和调用
+
+1. 阅读 [tool.rs](../src/tool.rs)、[describe.rs](../src/tool/describe.rs) 和 [Craft 的构造与 binding](../src/flight.rs)。现有 `Tool` 的两个私有闭包分别接受 `Value` 和 `ArgumentsInfo`，还没有注册入口。保留运行时调用能力，增加类型化定义和注册转换，让 Craft 持有注册后的工具。`ToolSpec` 继续供 binding 和协议使用。
+2. 从 `Args` 派生 Schema，建议用 `schemars` 减少参数定义与声明的重复维护。当前 Cargo.toml 尚无此依赖。检查生成的字段、必填项和说明是否与实际反序列化一致。保留调用原文，尽量复用已解析的参数做描述和执行。补上 `Outcome::InvalidArguments`。
+3. 用两个不同参数和结果类型的内存工具放入同一个集合。例如一个无字段参数工具返回字符串，另一个接受路径和可选行数，返回多行正文及行数。验证默认摘要、自定义摘要、中文截断和完整结果。用调用计数确认生成描述、无效参数及拒绝都不会触发执行。第一步无需真实文件、服务商或 MCP。
+
+### 2. 接通 Craft 循环和审批
+
+从 [flight.rs](../src/flight.rs) 的 `fly`、`receive` 和 [Launch::pending_calls](../src/program/launch.rs) 入手。现在 `receive` 在一次响应后直接落定。将一次响应的组装与整轮是否结束分开，复用同一 Launch 构造后续请求。Session 只在 Landed 时提交一次。
+
+[Relay](../src/frontend/relay.rs) 已能等待审批回复，[Session](../src/frontend/session.rs) 仍会丢弃回复端并中止。接入 [Policies](../src/frontend/policy.rs)、TUI 按键和 OneShot 的错误路径。等待审批时中止也要释放正在等待回复的工作线程。
+
+优先扩展[内存流测试](../src/flight/tests.rs)和[前端测试](../src/frontend/tests.rs)。以下样例分别核对界面事件、历史与下一次请求。
+
+| 输入或操作 | 预期 |
+| --- | --- |
+| 同一响应两次调用同名工具，拒绝第一次并附言 | 第二次仍可审批。两个结果按 identity 配对，附言随第一次结果回传 |
+| `length_pairs_incomplete_arguments_with_the_correct_call` | 旧测试留下一个完整的待处理调用。接通后截断项仍只配一次结果，完整项走正常审批，下一次请求带上两项反馈 |
+| ContentFilter 带调用，或只返回正文 | 前者正常处理并回传，后者直接落定 |
+| 第二个工具执行中按 Ctrl+G | 等它返回，保留前两项实际结果，余项取消。无自动请求，下一次手动发送能看到全部结果 |
+| 第 20 步分别返回最终正文、多个调用 | 前者正常结束，后者处理完整批才提示上限。均无第 21 次请求，手动续聊时没有客户端提示混入历史 |
+| 同一工具选 Always 后再次调用，另开 Session 再调用 | 仅原 Session 自动放行。另测 OneShot 管道无法审批时报错退出 |
+
+### 3. 接入内置工具和协议
+
+首批用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory` 和 `get_time`。区分模型可选参数（如行数、递归）、工具自身约定（如行号起点、默认值）与用户权限。文件访问范围、覆盖与删除边界留到具体实现时讨论，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
+
+优先接通 CLI 当前使用的 Messages，再扩展 Chat Completions 和 Generate Content。现有协议忽略工具定义，共用的历史投影只取正文。[Protocol::tool_identify](../src/protocol.rs) 默认仍为 `unimplemented!`，在协议开始产生调用前要解决同名调用、缺少协议 id 时的本地配对。逐协议验证声明、参数碎片、停止原因、签名和结果回传。尤其要核对要求结构化参数的协议如何表达截断调用，不能丢弃本地原文或把残缺参数当成有效调用执行。
+
+扩展[本地 HTTP 测试](../src/frontend/tests/http.rs)，在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
+
 ## 收尾验证
 
 在提交 `8b9c43a` 上，`cargo check --locked --all-targets` 通过，`cargo test --locked --all-targets` 共 65 项通过，20 项真实服务商测试默认忽略。验证分三层。

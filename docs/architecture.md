@@ -25,6 +25,34 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 
 因此 Program 保存 briefing、binding 和各轮 Launch；Launch 保存 directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
 
+## 工具定义与运行时调用
+
+以下是工具阶段的目标。当前 [Tool 结构体](../src/tool.rs) 已经用闭包保存执行逻辑。下一步将 `Tool` 这个名字交给直接定义工具的 Rust trait，原结构体承担的运行时职责由注册后的工具容器接手（下称 `RegisteredTool`）。
+
+工具作者可以按下面的接口组织实现。方法名和具体注册方式可随实现调整。
+
+```rust
+pub trait Tool {
+    const NAME: &'static str;
+    const DESCRIPTION: &'static str;
+
+    type Args: DeserializeOwned + JsonSchema;
+    type Output: Serialize;
+
+    fn invoke(&self, args: Self::Args) -> Result<Self::Output, String>;
+
+    fn describe_args(&self, _args: &Self::Args) -> Option<String> { None }
+    fn describe_output(&self, _output: &Self::Output) -> Option<String> { None }
+}
+```
+
+- **参数**由同一份 Rust 结构体定义。注册时从它生成 `ToolSpec.parameters`，调用时用 Serde 反序列化。这样新增或修改字段时不用同步维护一份手写 Schema。路径范围等业务约束由理解参数的工具处理。
+- **结果**可以是结构体，也可以是字符串。模型事先只需要知道如何构造参数，结果只要求能序列化。工具可在具体类型仍然可用时生成摘要，例如根据读取行数和总行数显示“读取了 128 行，共 240 行”。两侧返回 `None` 都表示本次使用默认展示，详见[参数与结果的展示](design.md#参数与结果的展示)。
+
+不同工具的关联类型不同，无法直接放进同一个未指定关联类型的 `Vec<Box<dyn Tool>>`。注册时由泛型代码捕获具体工具实例，把参数转换、描述、调用和结果转换封装在统一接口后面。这样 Craft 可以持有异构工具集合，审批前可取得类型化参数的描述，批准后才执行。Program 的 binding 只需保留工具定义，历史保存调用和结果，不保存闭包和连接。
+
+工具实例可通过 `&self` 使用配置或共享状态。将来 MCP 提供的定义到运行时才可知，可以直接构造注册后的工具，让多个调用闭包共享同一个 server 实例。无需为每个远端工具生成一个 Rust 类型。首批内置工具直接调用 Rust 文件和时间 API，无需启动 Shell。
+
 ## 服务商、模型和协议
 
 协议按报文格式划分，如 Messages、Chat Completions 和 Generate Content；服务商按实际接入方划分。一个服务商可以提供多个协议，同一协议也可以由多个服务商提供。以下契约让两者可以独立变化：
