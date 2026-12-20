@@ -18,6 +18,8 @@ Burn.output 保存模型产生的 Element，包括正文、思考概述和工具
 
 尚待决定的是，遇到 `Length` 时，是结束本轮等待用户决定，还是处理已完整的调用并自动发起下一次 Burn。
 
+只有最后一轮以 `Landing::Failed` 结束时，Session 才会因结束状态阻止直接发送。TUI 保留草稿，提示用户先重试或编辑历史。`Stop`、`Length`、`ContentFilter` 和 `Aborted` 都允许直接追加输入。
+
 ## 编辑改变什么
 
 | 编辑位置 | 保留与截断 | 接下来发生什么 |

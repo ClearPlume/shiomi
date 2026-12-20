@@ -209,6 +209,7 @@ impl<F: Fly> Tui<F> {
                             self.mode = Mode::Insert;
                             match self.session.edit_text(turn, burn, element, content) {
                                 Ok(()) => {
+                                    self.hint = None;
                                     self.rebuild();
                                     self.bottom();
                                 }
@@ -230,6 +231,7 @@ impl<F: Fly> Tui<F> {
             self.hint(e, HintLevel::Warn);
             return false;
         }
+        self.hint = None;
         self.rebuild();
         self.selected = self.messages.len();
         self.messages.push(Row {

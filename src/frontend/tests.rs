@@ -104,8 +104,8 @@ fn only_landed_history_reaches_the_next_flight() {
     assert!(s.next_delta(true).is_err());
     assert!(!s.busy());
     assert!(s.program().launches.is_empty());
-    for input in ["fail", "abort"] {
-        s.send(input.into(), None).unwrap();
+    for (input, replace) in [("fail", None), ("abort", Some(0))] {
+        s.send(input.into(), replace).unwrap();
         assert!(matches!(s.next_delta(true).unwrap(),Some(Delta::Text(t)) if t=="半截"));
         assert!(s.send("busy".into(), Some(0)).is_err());
         assert!(s.edit_text(0, 0, 0, "busy".into()).is_err());
@@ -113,17 +113,33 @@ fn only_landed_history_reaches_the_next_flight() {
             s.abort();
         }
         finish(&mut s);
+        if input == "fail" {
+            assert!(matches!(s.program().launches[0].landing, Some((Landing::Failed(_), _))));
+            assert!(s.send("继续".into(), None).is_err());
+            assert!(!s.busy());
+        }
     }
     let history = &s.program().launches;
-    assert_eq!(history.len(), 2);
-    assert!(matches!(history[0].landing, Some((Landing::Failed(_), _))));
-    assert!(matches!(history[1].landing, Some((Landing::Aborted, _))));
+    assert_eq!(history.len(), 1);
+    assert!(matches!(history[0].landing, Some((Landing::Aborted, _))));
     assert!(history.iter().all(|l| l.trajectory.is_empty()));
     s.send("继续".into(), None).unwrap();
     finish(&mut s);
     let (seen, _) = rx.try_iter().last().unwrap();
-    assert_eq!(seen, json!(s.program().launches[..2]));
+    assert_eq!(seen, json!(s.program().launches[..1]));
     assert!(!seen.to_string().contains("半截"));
+}
+
+#[test]
+fn model_stop_reasons_allow_follow_up() {
+    for landing in [Landing::Stop, Landing::Length, Landing::ContentFilter] {
+        let mut p = program();
+        p.launches.push(launch("原文").land(landing));
+        let (mut s, rx) = session(Opened::Live(p));
+        s.send("继续".into(), None).unwrap();
+        finish(&mut s);
+        assert_eq!(rx.try_recv().unwrap().1, "继续");
+    }
 }
 
 #[test]

@@ -75,6 +75,8 @@ impl<F: Fly> Session<F> {
                 return Err(Error::Session("找不到该轮输入".into()));
             }
             program.launches.truncate(index);
+        } else if matches!(program.launches.last().and_then(|l| l.landing.as_ref()), Some((Landing::Failed(_), _))) {
+            return Err(Error::Session("上一轮请求失败，请先重试或编辑历史".into()));
         }
         let (relay, flight) = Relay::channel();
         let fly = self.fly.clone();

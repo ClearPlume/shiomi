@@ -101,7 +101,7 @@ fn failed_request_shows_agent_without_creating_an_answer() {
         trajectory: vec![],
         landing: Some((Landing::Failed("402: depleted".into()), Local::now())),
     });
-    let (s, _rx) = session(Opened::Live(history));
+    let (s, rx) = session(Opened::Live(history));
     let mut tui = Tui::new(s, "Sakura".into());
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| tui.render(f)).unwrap();
@@ -109,5 +109,25 @@ fn failed_request_shows_agent_without_creating_an_answer() {
     assert!(screen.contains("Sakura / "));
     assert!(screen.contains("✗ 402: depleted"));
     assert!(tui.messages[1].target.is_none());
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    tui.textarea.insert_str("下一问");
+    tui.key(key(Enter));
+    assert!(!tui.session.busy());
+    assert_eq!(tui.textarea.lines().join("\n"), "下一问");
+    assert!(matches!(&tui.hint, Some((msg, HintLevel::Warn, _)) if msg.contains("重试或编辑")));
+    assert!(rx.try_recv().is_err());
     assert!(tui.session.program().launches[0].trajectory.is_empty());
+
+    for code in [Esc, Home, Char('r')] {
+        tui.key(key(code));
+    }
+    settle(&mut tui);
+    assert_eq!(rx.try_recv().unwrap(), (serde_json::json!([]), "你是谁？".into()));
+    assert!(tui.hint.is_none());
+    tui.key(key(Char('i')));
+    tui.key(key(Enter));
+    settle(&mut tui);
+    let (seen, question) = rx.try_recv().unwrap();
+    assert_eq!(question, "下一问");
+    assert!(!seen.to_string().contains("402"));
 }
