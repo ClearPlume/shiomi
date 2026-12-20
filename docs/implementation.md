@@ -31,22 +31,39 @@
 
 定位工具后调用 `tool.prepare(&call.arguments)`。失败时可直接用返回的 `Outcome::InvalidArguments` 构造配对结果。成功时用 `prepared.description` 审批，取得决定后调用 `prepared.resolve(verdict)`。返回值中的 Outcome 用于 `ToolResult::new`，可选结果摘要仅供展示。中止时丢弃待执行调用并自行配对 Aborted。默认参数摘要按输入顺序展示字段，字符串结果保留原文，其他结果使用紧凑 JSON。
 
-### 2. 接通 Craft 循环和审批
+### 2. 接通全局工具、Craft 循环和批量审批
 
-从 [flight.rs](../src/flight.rs) 的 `fly`、`receive` 和 [Launch::pending_calls](../src/program/launch.rs) 入手。现在 `receive` 在一次响应后直接落定。将一次响应的组装与整轮是否结束分开，复用同一 Launch 构造后续请求。Session 只在 Landed 时提交一次。
+以下是下一阶段的工作和验收样例，尚未实现。先用内存工具和模拟响应走通，协议与内置工具留到第 3 步。
 
-[Relay](../src/frontend/relay.rs) 已能等待审批回复，[Session](../src/frontend/session.rs) 仍会丢弃回复端并中止。接入 [Policies](../src/frontend/policy.rs)、TUI 按键和 OneShot 的错误路径。等待审批时中止也要释放正在等待回复的工作线程。
+#### 全局配置与工具来源
 
-优先扩展[内存流测试](../src/flight/tests.rs)和[前端测试](../src/frontend/tests.rs)。以下样例分别核对界面事件、历史与下一次请求。
+- 从 [main.rs](../src/main.rs) 的启动流程核对资源归属。工具实例由应用统一注册。调整 [Craft::binding 和 burn](../src/flight.rs)、[Binding](../src/program.rs) 和 [Mismatch](../src/store.rs)，使请求使用当前启用的声明，历史无需依赖原工具集合。
+- 当前 [Policies::decide](../src/frontend/policy.rs) 选 Always 立即写入 Session 策略。目标是将显式选择留在草稿中，例如用 `Option<Choice>` 表达尚未选择。提交时再将变更写入全局 TOML。工具管理和审批共用保存逻辑，详见[全局工具管理](design.md#全局工具管理)。
+- 配置文件路径、TOML 库、共享方式和具体类型留到实现时选定。配置持久化可以独立完成，无需先做会话存储。
+
+#### 循环、交互和中止
+
+- 从 [fly 和 receive](../src/flight.rs) 入手。receive 负责一次响应，fly 在同一个 Launch 中控制循环。按 output 中是否出现调用决定是否需要回传结果。即使 [pending_calls](../src/program/launch.rs) 为空，也可能有一整批未执行原因要反馈。Session 只在 Landed 时提交一次。
+- 现在 [Response::next](../src/flight/response.rs) 和 [StreamBody::next](../src/protocol/stream.rs) 都可能连续读取而不返回 Delta。向下传递中止检查钩子，在读取行的边界检查，包括跳过 SSE 心跳时。已阻塞的同步读取仍需等返回。
+- [Pilot](../src/flight.rs) 和 [Relay](../src/frontend/relay.rs) 从单调用改为整批往返。PreparedCall 留在工作线程。[Session](../src/frontend/session.rs) 目前收到审批事件会直接中止，需要接通整批决策和独立的执行进度通知。中止或退出时释放等待回复的工作线程。
+- 在 [TUI](../src/frontend/tui.rs) 增加审批模式，沿用消息选择、滚动和底部快捷键提示。流中按响应内 index 区分参数片段，组装后按 identity 关联调用与结果。为调用和结果增加摘要字段，落定后从历史重建工具行。接通行首命令筛选和 `/tools`。OneShot 按同一策略判断是否需要人工输入。
+
+#### 验收样例
+
+优先扩展[内存流测试](../src/flight/tests.rs)、[前端测试](../src/frontend/tests.rs)和[TUI 按键测试](../src/frontend/tui/tests.rs)。分别核对界面事件、实际调用顺序、历史与下一次请求。
 
 | 输入或操作 | 预期 |
 | --- | --- |
-| 同一响应两次调用同名工具，拒绝第一次并附言 | 第二次仍可审批。两个结果按 identity 配对，附言随第一次结果回传 |
-| `length_pairs_incomplete_arguments_with_the_correct_call` | 旧测试留下一个完整的待处理调用。接通后截断项仍只配一次结果，完整项走正常审批，下一次请求带上两项反馈 |
+| A、B、C 三个调用，先决定 C，再拒绝 B 并附言，最后批准 A | 开始审批时可看全部参数。提交前调用次数为零。提交后依次执行 A、C，三个结果各配对一次，B 的附言随结果回传 |
+| 同名调用反复切换 Always 和 Once | 只影响未显式选择项的预览。提交前策略不变。提交成功后另开会话及重启仍生效 |
+| TOML 写入失败 | 提示错误、保留选择、不执行、不修改内存策略。可重试或改为无需写入的决定再提交 |
+| 空闲时用 /tools 撤销授权或禁用，随后重启 | 修改立即保存。撤销恢复询问，禁用后下次请求不声明。旧历史仍能展开并续聊。运行中禁止手动修改 |
+| 整批自动批准，或 OneShot 管道已读完且仍需询问 | 前者不进入审批模式，后者报告无法审批并非零退出 |
+| 提交前、执行中分别按 Ctrl+G | 对照[中止与提交边界](design.md#中止与提交边界)核对每项结果及全局策略。无自动请求，等待审批的线程能退出 |
+| 持续生成长参数或连续收到心跳时中止 | 可展开查看部分参数。无需等待下一个可见 Delta 即可检查中止，未完成响应不入历史 |
+| `length_pairs_incomplete_arguments_with_the_correct_call` | 截断项仅配一次结果，完整项正常审批。仅有截断项也要回传反馈 |
 | ContentFilter 带调用，或只返回正文 | 前者正常处理并回传，后者直接落定 |
-| 第二个工具执行中按 Ctrl+G | 等它返回，保留前两项实际结果，余项取消。无自动请求，下一次手动发送能看到全部结果 |
-| 第 20 步分别返回最终正文、多个调用 | 前者正常结束，后者处理完整批才提示上限。均无第 21 次请求，手动续聊时没有客户端提示混入历史 |
-| 同一工具选 Always 后再次调用，另开 Session 再调用 | 仅原 Session 自动放行。另测 OneShot 管道无法审批时报错退出 |
+| 第 20 步分别返回最终正文、多个调用 | 前者正常结束，后者处理完整批才提示上限。均无第 21 次请求，客户端提示不混入历史 |
 
 ### 3. 接入内置工具和协议
 
@@ -55,6 +72,10 @@
 优先接通 CLI 当前使用的 Messages，再扩展 Chat Completions 和 Generate Content。现有协议忽略工具定义，共用的历史投影只取正文。[Protocol::tool_identify](../src/protocol.rs) 默认仍为 `unimplemented!`，在协议开始产生调用前要解决同名调用、缺少协议 id 时的本地配对。逐协议验证声明、参数碎片、停止原因、签名和结果回传。尤其要核对要求结构化参数的协议如何表达截断调用，不能丢弃本地原文或把残缺参数当成有效调用执行。
 
 扩展[本地 HTTP 测试](../src/frontend/tests/http.rs)，在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
+
+### 工具阶段之后
+
+预留行首前缀约定，`/` 用于客户端命令，`@` 用于引用文件等资源，`$` 用于显式选择技能。本阶段只做 `/tools`。技能由应用独立管理，全局决定启用状态。计划在会话启动时扫描一次目录，将启用技能的名称与描述提供给模型，通过 `load_skill` 按名称加载完整指引。启用技能不自动授权相关工具。
 
 ## 收尾验证
 

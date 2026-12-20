@@ -11,7 +11,7 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 纯文本架构重构已收尾。OneShot 和 TUI 已接入 Session。三种协议的流式对话和编辑后续聊通过本地 HTTP 测试，真实服务商的成功对话仍待验证。详见[验证范围](docs/implementation.md#收尾验证)。
 
-**工具核心已完成，下一步接通 Craft 循环和审批。** 先看[工具架构](docs/architecture.md#工具定义与运行时调用)、[执行规则](docs/design.md#工具调用的处理规则)和[实现顺序与验收](docs/implementation.md#工具阶段从这里开始)。内存工具已验证注册、参数校验、摘要和一次性执行。当前 CLI 仍传空工具列表，从 `src/flight.rs` 的 `fly` 和 `receive` 接续。
+**工具核心已完成，全局设置、Craft 循环和批量审批已定设计，尚未实现。** 内存工具已验证注册、参数校验、摘要和一次性执行。当前 CLI 仍传空工具列表。下次从[全局资源与会话](docs/architecture.md#全局资源与会话)、[执行规则](docs/design.md#工具调用的处理规则)和[实现顺序与验收](docs/implementation.md#工具阶段从这里开始)接续。现有 `Craft.tools`、`Binding.tools`、Session 级策略和单次审批接口均待调整。
 
 首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
 
@@ -23,7 +23,9 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 - 沿用航天命名。`Craft` 控制执行，`Program` 保存历史，`Pilot` 提供交互和决策。一次用户输入发起一个 `Launch`，可包含多个 `Burn`。每个 `Burn` 保存一次模型响应及其后的工具结果，可包含多个调用。
 - `Chunk` 是一次协议更新，`Piece` 是输出碎片，`Delta` 是前端可见增量，`Element` 是进入历史的完整元素，`Echo` 是附属于具体元素的协议往返数据。区分响应内组装位置 `index`、本地调用与结果的关联身份 `identity` 和协议调用标识 `id`。
 - 仅当最后一轮为 `Landing::Failed` 时，因结束状态拦截直接发送，保留草稿并允许重试或编辑。`Aborted`、`Length`、`ContentFilter` 和 `Stop` 均允许续聊。
-- 工具按调用顺序逐个审批、串行执行，沿用 Session 授权策略。每个调用都要有配对结果。拒绝后继续，中止时等当前工具返回、保留已执行结果、取消余下调用。`Length` 和 `ContentFilter` 下仍处理调用。每轮最多 20 个 Burn，准备发起第 21 次请求时才暂停。
+- Shiomi 全局共享一份工具集合。权限为 Disabled / Ask / Allow，默认 Ask。运行中禁止手动修改设置。提交 Always 时先将变更写入全局 TOML，失败保留审批草稿，不执行。
+- 同一 Burn 先准备全部调用，整批审批并统一提交，再按输出顺序串行执行。每个调用恰有一个配对结果。提交前中止丢弃草稿，提交后中止保留授权和拒绝，等当前工具返回，取消尚未执行的获准调用。
+- `Length` 和 `ContentFilter` 下仍处理调用。每轮最多 20 个 Burn，准备发起第 21 次请求时才暂停。
 - 编辑用户输入时保留此前各轮，丢弃本轮旧轨迹和后续各轮，用修改后的输入重新发起。
 - 编辑模型正文时只修改选中的纯文本，保留当前 `Burn` 的全部思考、工具调用、结果和各元素的签名。截断之后的 `Burn` 和 `Launch`，等待用户继续输入。
 - 编辑只改变历史。不要回滚外部副作用，也不要通过隐藏记忆、修复提示或自动补叙把已删经历带回模型上下文。
