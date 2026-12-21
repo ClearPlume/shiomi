@@ -1,5 +1,6 @@
 pub mod approval;
 use crate::error::{ConfigError, Error};
+use crate::program::{Binding, Program};
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,8 +70,16 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default)]
+    system: SystemSettings,
     #[serde(default, deserialize_with = "read_tools")]
     tools: BTreeMap<String, ToolSettings>,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SystemSettings {
+    files: Vec<String>,
 }
 
 #[derive(Default)]
@@ -131,6 +140,13 @@ impl Shiomi {
             tools,
             ..Default::default()
         })))
+    }
+
+    pub fn new_program(&self, binding: Binding) -> Result<Program, Error> {
+        let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
+        let files = self.0.settings.lock().unwrap().system.files.clone();
+        let briefing = crate::prompt::briefing(home, self.name(), &files)?;
+        Ok(Program::new(binding, briefing))
     }
 
     pub(crate) fn running(&self) -> std::sync::RwLockReadGuard<'_, ()> {

@@ -10,17 +10,19 @@
 
 OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-以下复跑步骤适用于当前代码。实例工作区尚未接入，目前默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
+设置 `AGENT_NAME` 后，实例默认使用 `~/.shiomi/{AGENT_NAME}`，可通过 `AGENT_HOME` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
-配置好 AGENT_NAME、PROMPT_PATH、PROMPT_FILES、DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
+配置好 AGENT_NAME 和 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
 
 ```powershell
-$previous = $env:SHIOMI_CONFIG
+$previous = $env:AGENT_HOME
+$demo = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
 try {
-    $env:SHIOMI_CONFIG = "$PWD\docs\one-shot.toml"
+    $env:AGENT_HOME = $demo.FullName
+    Copy-Item -LiteralPath "$PWD\docs\one-shot.toml" -Destination (Join-Path $env:AGENT_HOME "settings.toml")
     "请调用 get_time 并原样返回当前时间。" | cargo run --locked -- one-shot
 } finally {
-    $env:SHIOMI_CONFIG = $previous
+    $env:AGENT_HOME = $previous
 }
 ```
 
@@ -70,16 +72,18 @@ try {
 | ContentFilter 带调用，或只返回正文 | 前者正常处理并回传，后者直接落定 |
 | 第 20 步分别返回最终正文、多个调用 | 前者正常结束，后者处理完整批才提示上限。均无第 21 次请求，客户端提示不混入历史 |
 
-### 实例配置与系统指令验收（待实现）
+### 实例配置与系统指令验收
 
-按[实例配置与系统指令](design.md#实例配置与系统指令)迁移 [CLI](../src/main.rs)、[提示词加载](../src/prompt.rs)、[服务商测试入口](../tests/common/mod.rs) 和 [OneShot 子进程](../src/frontend/tests/http.rs)。移除 `SHIOMI_CONFIG`、`PROMPT_PATH` 和 `PROMPT_FILES`。迁移后同步更新本文的复跑命令，用临时 `AGENT_HOME` 下的 `settings.toml` 测试独立权限，避免改动日常实例。
+[CLI](../src/main.rs) 和[服务商测试](../tests/common/mod.rs) 都通过 [Shiomi::from_env](../src/app.rs) 打开实例，`new_program` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。文件内容在每次创建 Program 时重新读取，文件间用两个换行符分隔，不添加标题。
+
+[OneShot 回环测试](../src/frontend/tests/http.rs) 使用临时工作区并检查工具回传前后的系统指令。下表涉及 `/system` 和 `cwd` 的操作留待后续实现。
 
 | 临时目录中的操作 | 预期结果 |
 |---|---|
 | 仅指定实例名称，再指定 `AGENT_HOME` | 默认 home 为 `~/.shiomi/{AGENT_NAME}`。指定后从新的 home 读取设置和系统指令，旧环境变量不再生效 |
 | 用空目录启动 Sakura，再修改入口并重启 | 无设置文件时使用默认值。自动生成 `system/AGENTS.md`，首次 briefing 包含 `You are Sakura.`。重启保留用户修改 |
 | 保留模板注释，另加自写注释，再改写模板注释 | 仅精确匹配的模板注释从 briefing 中移除。自写和改写的注释保留，文件原文不变 |
-| 清空入口且不启用其他文件 | 重启不补写，briefing 为空。注意当前加载器会加上 `## 文件名` 标题 |
+| 清空入口且不启用其他文件 | 重启不补写，briefing 为空 |
 | 新增 `AAA.md`，在 `/system` 查看、启用、移动、禁用 | 入口始终置顶且不可禁用。新文件默认禁用，启用后按列表顺序拼接，禁用后磁盘文件仍在 |
 | 交替保存 `/system` 和 `/tools` 的设置并重启 | 两部分设置都保留。若移走已启用的附加文件，新建会话时报出缺失文件 |
 | 同一实例另选 cwd，修改指令内容和顺序，再重试旧会话并打开新会话 | 两个会话共享 home，cwd 默认等于 home。新会话从 `<home>/system/` 加载最新内容，旧会话仍发送原 briefing |
@@ -146,7 +150,7 @@ try {
 
 本地 HTTP 测试使用本机回环地址和假凭据。若环境设置了 HTTP 代理，需要允许 127.0.0.1 直连。
 
-当前 CLI 使用 DeepSeek Flash 和 Messages。配置 AGENT_NAME、PROMPT_PATH、PROMPT_FILES 和 DEEPSEEK_API_KEY 后，可以用 `cargo run --locked -- tui` 进入会话，或将输入通过管道交给 `cargo run --locked -- one-shot`。
+当前 CLI 使用 DeepSeek Flash 和 Messages。配置 AGENT_NAME 和 DEEPSEEK_API_KEY 后，可以用 `cargo run --locked -- tui` 进入会话，或将输入通过管道交给 `cargo run --locked -- one-shot`。
 
 ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  path: src/main.rs; offset: 20; limit: 50`。超过 100 个字符时显示前 99 个字符和省略号，原参数保持不变。
 

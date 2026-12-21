@@ -228,8 +228,6 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
             .env(PORT, port.to_string())
             .env("AGENT_HOME", &home)
             .env("AGENT_NAME", "Sakura")
-            .env("PROMPT_PATH", std::env::temp_dir())
-            .env("PROMPT_FILES", "")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -243,6 +241,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
             assert!(stderr.contains("无法审批 get_time"), "{stderr}");
         }
         let (first, second) = server.join().unwrap();
+        assert_eq!(first["system"].as_str().unwrap().trim(), "You are Sakura.");
         if policy == "disabled" {
             assert!(first.get("tools").is_none());
         } else {
@@ -251,6 +250,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         }
         let Some(next) = second else { continue };
         assert!(String::from_utf8_lossy(&output.stdout).contains("[get_time]\ndone"));
+        assert_eq!(next["system"], first["system"]);
         let history = next["messages"].as_array().unwrap();
         assert_eq!(history.len(), 3);
         assert_eq!(history[0]["content"], "time?");
@@ -266,6 +266,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
             chrono::DateTime::parse_from_rfc3339(result["content"].as_str().unwrap()).unwrap();
         }
     }
+    fs::remove_file(home.join("system/AGENTS.md")).unwrap();
+    fs::remove_dir(home.join("system")).unwrap();
     fs::remove_file(config).unwrap();
     fs::remove_dir(home).unwrap();
 }

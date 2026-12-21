@@ -5,7 +5,7 @@ pub mod error;
 pub mod flight;
 pub mod model;
 pub mod program;
-pub mod prompt;
+mod prompt;
 pub mod protocol;
 pub mod provider;
 pub mod request;

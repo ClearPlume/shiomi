@@ -9,7 +9,6 @@ use shiomi::flight::{Craft, Pilot};
 use shiomi::model::DeepSeek;
 use shiomi::program::Program;
 use shiomi::program::launch::Launch;
-use shiomi::prompt;
 use shiomi::protocol::messages::Messages;
 use shiomi::protocol::{Protocol, Serves};
 use shiomi::provider::ModelFor;
@@ -59,9 +58,9 @@ where
     let app = shiomi::app::Shiomi::from_env(vec![RegisteredTool::new(GetTime)])?;
     let agent_name = app.name().to_owned();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
-    let briefing = prompt::briefing()?;
+    let program = craft.app().new_program(craft.binding())?;
 
-    let session = Session::open(Opened::Live(Program::new(craft.binding(), briefing)), craft);
+    let session = Session::open(Opened::Live(program), craft);
     match shell {
         Shell::OneShot => OneShot::new(session).run(),
         Shell::Tui => Tui::new(session, agent_name).run(),

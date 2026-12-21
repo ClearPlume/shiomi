@@ -1,7 +1,7 @@
 use shiomi::app::approval::Batch;
 use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot, response::Delta};
-use shiomi::program::{Program, launch::Landing};
+use shiomi::program::launch::Landing;
 use shiomi::protocol::{Protocol, Serves};
 use shiomi::provider::ModelFor;
 use shiomi::request::Reasoning;
@@ -25,8 +25,9 @@ impl Pilot for Recorder {
 
 pub fn ask<P: Protocol, V: Serves<P>, M: ModelFor<V>>(protocol: P, provider: V, model: M, reasoning: Reasoning, question: &str) -> Vec<Delta> {
     shiomi::load_env().unwrap();
-    let craft = Craft::new(protocol, provider, model, reasoning, Default::default());
-    let program = Program::new(craft.binding(), shiomi::prompt::briefing().unwrap());
+    let app = shiomi::app::Shiomi::from_env(vec![]).unwrap();
+    let craft = Craft::new(protocol, provider, model, reasoning, app);
+    let program = craft.app().new_program(craft.binding()).unwrap();
     let pilot = Recorder::default();
     let launch = craft.fly(&program, question.into(), &pilot).unwrap();
     if let Some((Landing::Failed(reason), _)) = &launch.landing {

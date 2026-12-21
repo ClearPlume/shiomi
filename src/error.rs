@@ -32,7 +32,4 @@ pub enum ConfigError {
 
     #[error("{0} contains control characters")]
     Malformed(&'static str),
-
-    #[error("{name} does not exist: {path}")]
-    NotFound { name: String, path: String },
 }

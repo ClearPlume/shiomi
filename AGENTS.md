@@ -13,7 +13,9 @@ OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结
 
 TUI 已接入[批量审批](docs/design.md#批量审批)和[工具管理](docs/design.md#工具管理与状态栏)。作者已用 DeepSeek Flash 实测 `get_time` 按策略自动执行、手动拒绝并回传附言，见[TUI 操作与验证](docs/implementation.md#tui-操作与验证)。
 
-目前仅实现并注册了 `get_time`。下一步落实[实例配置与系统指令](docs/design.md#实例配置与系统指令)。实例的 `home` 默认是 `~/.shiomi/{AGENT_NAME}`，设置固定在 `<home>/settings.toml`。移除 `SHIOMI_CONFIG`、`PROMPT_PATH` 和 `PROMPT_FILES`。入口 `system/AGENTS.md` 缺失时自动创建，已有文件即使为空也保留。新会话由 Shiomi 先加载入口，再按 `[system].files` 的顺序拼接其余指令。`/system` 管理启用状态和顺序，已有会话沿用原 briefing。
+目前仅实现并注册了 `get_time`。已接入[实例配置与系统指令](docs/design.md#实例配置与系统指令)。`home` 默认是 `~/.shiomi/{AGENT_NAME}`，可由 `AGENT_HOME` 指定。实例从 `<home>/settings.toml` 读取设置。新建 Program 时先加载 `system/AGENTS.md`，再按 `[system].files` 的顺序拼接其余指令。入口缺失时自动创建，已有文件即使为空也保留。已有会话沿用原 briefing。
+
+下一步实现 TUI `/system`，管理启用状态和顺序，保存时保留工具设置。
 
 按[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)实现会话 `cwd`，默认等于 `home`。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供，默认隐藏、可查看、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
 
