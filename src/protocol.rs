@@ -32,7 +32,9 @@ pub trait Protocol {
     ) -> Self::Request<R>;
     fn extract(cursor: &mut Self::Cursor, line: &str) -> Result<Extracted, Error>;
     fn tool_identify(_id: Option<&String>, _name: &String) -> String {
-        unimplemented!("text protocols do not emit tool calls")
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        format!("local_{}", NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
 

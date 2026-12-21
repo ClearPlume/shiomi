@@ -1,9 +1,13 @@
 use crate::error::Error;
+use crate::program::content::Content;
 use crate::program::launch::Launch;
-use crate::protocol::{ChatMessage, Chunk, Extracted, PieceKind, Protocol, StopReason, TextCursor, json, messages};
+use crate::protocol::{Chunk, Extracted, PieceKind, Protocol, StopReason, TextCursor, json};
 use crate::request::Reasoning;
+use crate::tool::Outcome;
 use crate::tool::ToolSpec;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
 
 pub struct Messages;
 
@@ -13,30 +17,106 @@ pub struct ErrorDetail {
     pub message: String,
 }
 
+#[derive(Default)]
+pub struct Cursor {
+    text: TextCursor,
+    // Use the initial {} only after the block closes without argument fragments.
+    empty: HashSet<usize>,
+}
+
+fn history<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> Vec<Value> {
+    let mut messages = Vec::new();
+    for launch in launches {
+        messages.push(json!({"role":"user","content":launch.directive}));
+        for burn in &launch.trajectory {
+            let mut blocks = vec![];
+            let mut results = vec![];
+            for element in &burn.output {
+                match &element.content {
+                    Content::Text(text) if !text.is_empty() => blocks.push(json!({"type":"text","text":text})),
+                    Content::Reasoning(text) if element.echo.is_some() || !burn.results.is_empty() => {
+                        let mut block = json!({"type":"thinking","thinking":text});
+                        if let Some(signature) = &element.echo {
+                            block["signature"] = signature.clone();
+                        }
+                        blocks.push(block);
+                    }
+                    Content::ToolCall(call) => {
+                        let id = call.id.as_ref().unwrap_or(&call.identity);
+                        // Messages requires an object. Preserve malformed fragments in the error feedback.
+                        let input = serde_json::from_str::<Value>(&call.arguments).ok().filter(Value::is_object);
+                        let malformed = input.is_none();
+                        blocks.push(json!({"type":"tool_use","id":id,"name":call.name,"input":input.unwrap_or_else(||json!({}))}));
+                        if let Some(result) = burn.results.iter().find(|r| r.identity == call.identity) {
+                            let (error, mut content) = match &result.outcome {
+                                Outcome::Executed { success, detail, .. } => (!*success, detail.clone()),
+                                Outcome::Denied(note) => (true, format!("Denied by user: {}", note.as_deref().unwrap_or_default())),
+                                Outcome::Aborted => (true, "Aborted before execution".into()),
+                                Outcome::Unresolved => (true, "Tool unavailable".into()),
+                                Outcome::InvalidArguments(reason) => (true, format!("Invalid arguments: {reason}")),
+                                Outcome::IncompleteArguments => (true, "Truncated arguments; tool was not executed".into()),
+                            };
+                            if malformed {
+                                content.push_str(&format!("\nOriginal arguments: {}", call.arguments));
+                            }
+                            results.push(json!({"type":"tool_result","tool_use_id":id,"content":content,"is_error":error}));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !blocks.is_empty() {
+                let content = if blocks.len() == 1 && blocks[0]["type"] == "text" {
+                    blocks[0]["text"].take()
+                } else {
+                    Value::Array(blocks)
+                };
+                messages.push(json!({"role":"assistant","content":content}));
+            }
+            if !results.is_empty() {
+                messages.push(json!({"role":"user","content":results}));
+            }
+        }
+    }
+    messages
+}
+
 impl Protocol for Messages {
     const NAME: &'static str = "messages";
-    type Cursor = TextCursor;
+    type Cursor = Cursor;
     type Request<R: Serialize> = Request<R>;
 
     fn request<'a, R: Serialize>(
         model: &str,
         reasoning: R,
         briefing: &str,
-        _tools: &[ToolSpec],
+        tools: &[ToolSpec],
         launches: impl IntoIterator<Item = &'a Launch>,
     ) -> Self::Request<R> {
         Self::Request {
             model: model.into(),
             system: briefing.into(),
-            messages: messages(launches).collect(),
+            messages: history(launches),
+            tools: tools
+                .iter()
+                .map(|t| json!({"name":t.name,"description":t.description,"input_schema":t.parameters}))
+                .collect(),
             max_tokens: 64000,
             reasoning,
             stream: true,
         }
     }
 
-    fn extract(cursor: &mut TextCursor, line: &str) -> Result<Extracted, Error> {
+    fn extract(cursor: &mut Cursor, line: &str) -> Result<Extracted, Error> {
         match json::parse::<Event>(line)? {
+            // DeepSeek can close a thinking block with only a signature delta.
+            Event::ContentBlockStart {
+                index,
+                content_block: Some(Block::Thinking { thinking }),
+            } => Ok(Extracted::Chunk(Chunk {
+                model: None,
+                pieces: vec![cursor.text.piece(index, PieceKind::Reasoning(thinking))],
+            })),
             Event::MessageStart {
                 message: MessageStart { model },
             } => Ok(Extracted::Chunk(Chunk {
@@ -44,15 +124,46 @@ impl Protocol for Messages {
                 pieces: Vec::new(),
             })),
 
+            Event::ContentBlockStart {
+                index,
+                content_block: Some(Block::ToolUse { id, name, input }),
+            } => {
+                let index = index.ok_or_else(|| Error::Protocol("missing tool index".into()))?;
+                let mut pieces = vec![cursor.text.piece(
+                    Some(index),
+                    PieceKind::ToolCallStart {
+                        id: id.filter(|s| !s.is_empty()),
+                        name,
+                    },
+                )];
+                if input.as_object().is_some_and(|o| o.is_empty()) {
+                    cursor.empty.insert(index);
+                } else if !input.is_null() {
+                    pieces.push(cursor.text.piece(Some(index), PieceKind::ToolCallDelta(input.to_string())));
+                }
+                Ok(Extracted::Chunk(Chunk { model: None, pieces }))
+            }
+            Event::ContentBlockStop { index: Some(index) } if cursor.empty.remove(&index) => Ok(Extracted::Chunk(Chunk {
+                model: None,
+                pieces: vec![cursor.text.piece(Some(index), PieceKind::ToolCallDelta("{}".into()))],
+            })),
             Event::ContentBlockDelta { index, delta } => {
                 let kind = match delta {
-                    Delta::TextDelta { text } => PieceKind::Text(text),
-                    Delta::ThinkingDelta { thinking } => PieceKind::Reasoning(thinking),
-                    Delta::Other => return Ok(Extracted::Skip),
+                    BlockUpdate::TextDelta { text } => PieceKind::Text(text),
+                    BlockUpdate::ThinkingDelta { thinking } => PieceKind::Reasoning(thinking),
+                    BlockUpdate::InputJsonDelta { partial_json } => {
+                        let index = index.ok_or_else(|| Error::Protocol("missing tool argument index".into()))?;
+                        if !partial_json.is_empty() {
+                            cursor.empty.remove(&index);
+                        }
+                        PieceKind::ToolCallDelta(partial_json)
+                    }
+                    BlockUpdate::SignatureDelta { signature } => PieceKind::Echo(Value::String(signature)),
+                    BlockUpdate::Other => return Ok(Extracted::Skip),
                 };
                 Ok(Extracted::Chunk(Chunk {
                     model: None,
-                    pieces: vec![cursor.piece(index, kind)],
+                    pieces: vec![cursor.text.piece(index, kind)],
                 }))
             }
 
@@ -65,7 +176,7 @@ impl Protocol for Messages {
                     stop_reason: Some(stop_reason),
                 },
             } => match stop_reason.as_str() {
-                "end_turn" => Ok(Extracted::End(StopReason::Stop)),
+                "end_turn" | "tool_use" => Ok(Extracted::End(StopReason::Stop)),
                 "max_tokens" | "model_context_window_exceeded" => Ok(Extracted::End(StopReason::Length)),
                 "refusal" | "content_filter" => Ok(Extracted::End(StopReason::ContentFilter)),
                 _ => Err(Error::Protocol(format!("unsupported finish reason: {stop_reason}"))),
@@ -80,7 +191,9 @@ impl Protocol for Messages {
 pub struct Request<R> {
     model: String,
     system: String,
-    messages: Vec<ChatMessage>,
+    messages: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<Value>,
     max_tokens: i32,
     #[serde(flatten)]
     reasoning: R,
@@ -97,12 +210,19 @@ struct ThinkingConfig {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Event {
+    ContentBlockStart {
+        index: Option<usize>,
+        content_block: Option<Block>,
+    },
+    ContentBlockStop {
+        index: Option<usize>,
+    },
     MessageStart {
         message: MessageStart,
     },
     ContentBlockDelta {
         index: Option<usize>,
-        delta: Delta,
+        delta: BlockUpdate,
     },
     Error {
         error: ErrorDetail,
@@ -122,7 +242,30 @@ struct MessageStart {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Delta {
+enum Block {
+    Thinking {
+        #[serde(default)]
+        thinking: String,
+    },
+    ToolUse {
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        input: Value,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum BlockUpdate {
+    InputJsonDelta {
+        partial_json: String,
+    },
+    SignatureDelta {
+        signature: String,
+    },
     TextDelta {
         text: String,
     },
@@ -273,7 +416,10 @@ mod tests {
 
         #[test]
         fn stop() {
-            const STOP: &[&str] = &[r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#];
+            const STOP: &[&str] = &[
+                r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+            ];
 
             for &stop in STOP {
                 let extracted = Messages::extract(&mut Default::default(), stop).unwrap();
@@ -310,7 +456,6 @@ mod tests {
         #[test]
         fn error() {
             const ERROR: &[&str] = &[
-                r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
                 r#"{"type":"message_delta","delta":{"stop_reason":"pause_turn"}}"#,
                 r#"{"type":"message_delta","delta":{"stop_reason":"repetition_truncation"}}"#,
                 r#"{"type":"message_delta","delta":{"stop_reason":"insufficient_system_resource"}}"#,

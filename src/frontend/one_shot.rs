@@ -33,7 +33,7 @@ impl<F: Fly> OneShot<F> {
                 Delta::Model(_) => unreachable!(),
                 Delta::Reasoning(text) => write!(out, "\x1b[90m{text}\x1b[0m")?,
                 Delta::Text(text) => write!(out, "{text}")?,
-                Delta::ToolCall { name, .. } => write!(out, "[{name}]")?,
+                Delta::ToolCall { name, .. } => writeln!(out, "[{name}]")?,
             }
             out.flush()?;
         }
@@ -43,7 +43,9 @@ impl<F: Fly> OneShot<F> {
             Some(Landing::Failed(reason)) => Err(Error::Session(reason.clone())),
             Some(Landing::Aborted) => Err(Error::Session("响应已中止".into())),
             Some(Landing::Length) => {
-                if launch.is_some_and(|l| l.trajectory.len() == shiomi::flight::MAX_BURNS && !l.trajectory.last().unwrap().results.is_empty()) {
+                if launch.is_some_and(|l| {
+                    l.trajectory.len() == shiomi::flight::MAX_BURNS && l.trajectory.last().is_some_and(|burn| !burn.results.is_empty())
+                }) {
                     eprintln!("本轮执行已达上限（20 步），等待下一步指示。");
                 } else {
                     eprintln!("达到长度限制");

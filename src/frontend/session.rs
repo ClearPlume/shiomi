@@ -107,9 +107,18 @@ impl<F: Fly> Session<F> {
                     Ok(None)
                 } else {
                     approval.batch.submit().and_then(|reply| {
-                        reply
-                            .map(Some)
-                            .ok_or_else(|| Error::Session("工具需要人工审批，当前输入已结束或界面不支持审批，无法审批".into()))
+                        if reply.is_some() {
+                            return Ok(reply);
+                        }
+                        let pending = approval
+                            .batch
+                            .items
+                            .iter()
+                            .filter(|item| item.failure.is_none() && approval.batch.preview(item).is_none())
+                            .map(|item| item.call.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        Err(Error::Session(format!("无法审批 {pending}，当前没有可用的交互输入，整批未执行")))
                     })
                 };
                 let _ = approval.reply.send(decision);

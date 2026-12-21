@@ -176,3 +176,94 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
         ])
     );
 }
+
+// Run the same OneShot entry point in a child with a real stdin pipe. The local
+// provider exists only in tests, so the production endpoint cannot be redirected.
+#[test]
+fn one_shot_messages_with_piped_input() {
+    use std::fs;
+    use std::process::{Command, Stdio};
+    const PORT: &str = "SHIOMI_TEST_LOOPBACK_PORT";
+    if let Ok(port) = std::env::var(PORT) {
+        ENDPOINT.set(SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))).unwrap();
+        let result = crate::launch(
+            crate::Shell::OneShot,
+            Messages,
+            LocalProvider(DS),
+            LocalModel(DeepSeek::Flash),
+            Reasoning::Low,
+            String::new(),
+        );
+        if let Err(error) = result {
+            eprintln!("Error: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    const CALL: &str = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"proof"}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"remote","name":"get_time","input":{}}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"}"}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+"#;
+    const ANSWER: &str = r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done"}}
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+"#;
+    let config = std::env::temp_dir().join(format!("shiomi-oneshot-{}.toml", std::process::id()));
+    for policy in ["ask", "allow", "disabled"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let first = reply(&listener, CALL);
+            let second = (policy != "ask").then(|| reply(&listener, ANSWER));
+            (first, second)
+        });
+        fs::write(&config, format!("[tools]\nget_time = \"{policy}\"")).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "frontend::tests::http::one_shot_messages_with_piped_input", "--nocapture"])
+            .env(PORT, port.to_string())
+            .env("SHIOMI_CONFIG", &config)
+            .env("PROMPT_PATH", std::env::temp_dir())
+            .env("PROMPT_FILES", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"time?").unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(if policy == "ask" { 1 } else { 0 }), "{stderr}");
+        if policy == "ask" {
+            assert!(stderr.contains("无法审批 get_time"), "{stderr}");
+        }
+        let (first, second) = server.join().unwrap();
+        if policy == "disabled" {
+            assert!(first.get("tools").is_none());
+        } else {
+            assert_eq!(first["tools"][0]["name"], "get_time");
+            assert_eq!(first["tools"][0]["input_schema"]["type"], "object");
+        }
+        let Some(next) = second else { continue };
+        assert!(String::from_utf8_lossy(&output.stdout).contains("[get_time]\ndone"));
+        let history = next["messages"].as_array().unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0]["content"], "time?");
+        assert_eq!(history[1]["content"][0]["signature"], "proof");
+        assert_eq!(
+            history[1]["content"][1],
+            json!({"type":"tool_use","id":"remote","name":"get_time","input":{}})
+        );
+        let result = &history[2]["content"][0];
+        assert_eq!(result["tool_use_id"], "remote");
+        assert_eq!(result["is_error"], policy == "disabled");
+        if policy == "allow" {
+            chrono::DateTime::parse_from_rfc3339(result["content"].as_str().unwrap()).unwrap();
+        }
+    }
+    fs::remove_file(config).unwrap();
+}

@@ -16,6 +16,7 @@ use shiomi::provider::ModelFor;
 use shiomi::provider::deepseek::DS;
 use shiomi::request::Reasoning;
 use shiomi::store::Opened;
+use shiomi::tool::{RegisteredTool, get_time::GetTime};
 
 fn main() {
     if let Err(err) = run() {
@@ -61,7 +62,7 @@ where
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".shiomi/settings.toml")))
         .ok_or_else(|| Error::Config(ConfigError::NotSet("SHIOMI_CONFIG")))?;
-    let app = shiomi::app::Shiomi::open(path, vec![])?;
+    let app = shiomi::app::Shiomi::open(path, vec![RegisteredTool::new(GetTime)])?;
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let briefing = prompt::briefing()?;
 

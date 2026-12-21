@@ -8,45 +8,39 @@
 
 ## 现在接到哪里
 
-当前已接通单次响应到 Launch 的收束。Craft::fly 发起请求，receive 在读取前后检查取消并转发 Delta。Response::finish 只接受已收到终止原因的响应，组装出带 stop 和空 results 的 Burn。Craft 负责补充结果、追加轨迹并结束任务。
+OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-| 输入或事件 | 当前轨迹和结束状态 |
-| --- | --- |
-| 纯文本正常结束 | 追加 Burn，Landing::Stop |
-| Length 或 ContentFilter | 追加 Burn，分别以 Length 或 ContentFilter 结束，暂不自动续跑 |
-| 用户取消 | 保留此前完成的 Burn，当前未完成响应不入历史，Landing::Aborted |
-| 请求失败、断流或组装错误 | 保留此前完成的 Burn，当前响应不入历史，Landing::Failed |
+默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。文件或工具条目缺失时默认 `ask`。配置值有 `disabled`、`ask`、`allow`。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
-当前仅处理一次模型响应。若 Stop 时还有待处理的工具调用，保留 Burn 并以 Failed 说明工具执行尚未接入，不请求审批、不伪造取消结果。Launch::pending_calls 只查看最后一个 Burn，按 identity 排除已有结果的调用。
+配置好 AGENT_NAME、PROMPT_PATH、PROMPT_FILES、DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
 
-以上收束行为由[内存流测试](../src/flight/tests.rs)覆盖。Session、Relay、OneShot 和 TUI 已接到 Fly。Messages、Chat Completions 和 Generate Content 已接通纯文本请求与流式响应。Responses 和 Interaction 仍只有服务商端点声明，不能用于构造 Craft。工具执行尚未接入。
+```powershell
+$previous = $env:SHIOMI_CONFIG
+try {
+    $env:SHIOMI_CONFIG = "$PWD\docs\one-shot.toml"
+    "请调用 get_time 并原样返回当前时间。" | cargo run --locked -- one-shot
+} finally {
+    $env:SHIOMI_CONFIG = $previous
+}
+```
+
+[本地 HTTP 测试](../src/frontend/tests/http.rs) 用管道向子进程发送问题，检查三种权限、退出状态、声明和下一次请求中的签名、调用与时间结果。运行 `cargo test --locked --all-targets` 不会触发默认忽略的外部服务商测试。
 
 ## 工具阶段从这里开始
 
-第 1 步已完成，下一次从第 2 步开始。接口见[工具定义与运行时调用](architecture.md#工具定义与运行时调用)，行为以[工具调用的处理规则](design.md#工具调用的处理规则)为准。
-
 ### 1. 先用内存工具验证注册和调用
 
-[内存测试](../src/tool/tests.rs) 将无参的 Ping 和接受路径、可选行数的 Read 注册给同一个 Craft。`schemars` 从参数类型生成 Schema。运行时用 Serde 校验参数，保留错误字段路径。声明顶层为对象时额外拒绝位置数组，避免 Serde 把 `["a",1]` 当作路径和行数。这里没有执行完整的 JSON Schema 校验。
+[内存测试](../src/tool/tests.rs) 将无参的 Ping 和接受路径、可选行数的 Read 注册到同一份 Shiomi 工具集合。`schemars` 从参数类型生成 Schema。运行时用 Serde 校验参数，保留错误字段路径。声明顶层为对象时额外拒绝位置数组，避免 Serde 把 `["a",1]` 当作路径和行数。这里没有执行完整的 JSON Schema 校验。
 
 定位工具后调用 `tool.prepare(&call.arguments)`。失败时可直接用返回的 `Outcome::InvalidArguments` 构造配对结果。成功时用 `prepared.description` 审批，取得决定后调用 `prepared.resolve(verdict)`。返回值中的 Outcome 用于 `ToolResult::new`，可选结果摘要仅供展示。中止时丢弃待执行调用并自行配对 Aborted。默认参数摘要按输入顺序展示字段，字符串结果保留原文，其他结果使用紧凑 JSON。
 
 ### 2. 接通全局工具、Craft 循环和批量审批
 
-以下是下一阶段的工作和验收样例，尚未实现。先用内存工具和模拟响应走通，协议与内置工具留到第 3 步。
+[Shiomi](../src/app.rs) 管理工具和权限。手动更改和 [Batch::submit](../src/app/approval.rs) 共用保存路径。先写同目录临时文件，替换成功才更新内存。审批草稿只记录显式选择，预览根据当前选择重算。
 
-#### 全局配置与工具来源
+[run_launch](../src/flight.rs) 在同一 Launch 内逐次请求。receive 处理一次响应，逐行检查中止，已阻塞的同步读取仍需等返回。resolve_batch 在工作线程准备调用，经 Pilot 和 Relay 送审，提交后依次执行，给每个调用配一个结果。有结果就继续请求，包括全部调用无效的情况。第 20 步结束后仍需继续时以 Length 暂停。Session 仅在 Landed 时提交一次。流中断或请求失败时保留此前完整的 Burn。
 
-- 从 [main.rs](../src/main.rs) 的启动流程核对资源归属。工具实例由应用统一注册。调整 [Craft::binding 和 burn](../src/flight.rs)、[Binding](../src/program.rs) 和 [Mismatch](../src/store.rs)，使请求使用当前启用的声明，历史无需依赖原工具集合。
-- 当前 [Policies::decide](../src/frontend/policy.rs) 选 Always 立即写入 Session 策略。目标是将显式选择留在草稿中，例如用 `Option<Choice>` 表达尚未选择。提交时再将变更写入全局 TOML。工具管理和审批共用保存逻辑，详见[全局工具管理](design.md#全局工具管理)。
-- 配置文件路径、TOML 库、共享方式和具体类型留到实现时选定。配置持久化可以独立完成，无需先做会话存储。
-
-#### 循环、交互和中止
-
-- 从 [fly 和 receive](../src/flight.rs) 入手。receive 负责一次响应，fly 在同一个 Launch 中控制循环。按 output 中是否出现调用决定是否需要回传结果。即使 [pending_calls](../src/program/launch.rs) 为空，也可能有一整批未执行原因要反馈。Session 只在 Landed 时提交一次。
-- 现在 [Response::next](../src/flight/response.rs) 和 [StreamBody::next](../src/protocol/stream.rs) 都可能连续读取而不返回 Delta。向下传递中止检查钩子，在读取行的边界检查，包括跳过 SSE 心跳时。已阻塞的同步读取仍需等返回。
-- [Pilot](../src/flight.rs) 和 [Relay](../src/frontend/relay.rs) 从单调用改为整批往返。PreparedCall 留在工作线程。[Session](../src/frontend/session.rs) 目前收到审批事件会直接中止，需要接通整批决策和独立的执行进度通知。中止或退出时释放等待回复的工作线程。
-- 在 [TUI](../src/frontend/tui.rs) 增加审批模式，沿用消息选择、滚动和底部快捷键提示。流中按响应内 index 区分参数片段，组装后按 identity 关联调用与结果。为调用和结果增加摘要字段，落定后从历史重建工具行。接通行首命令筛选和 `/tools`。OneShot 按同一策略判断是否需要人工输入。
+下一步在 [Session](../src/frontend/session.rs) 分开处理自动审批和 TUI 人工审批。当前无法自动提交时直接报错。TUI 需保留草稿、支持保存失败重试，并在取消和退出时释放回复端。再接入进度通知、参数增量、历史工具行和 `/tools`。
 
 #### 验收样例
 
@@ -69,7 +63,7 @@
 
 首批用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory` 和 `get_time`。区分模型可选参数（如行数、递归）、工具自身约定（如行号起点、默认值）与用户权限。文件访问范围、覆盖与删除边界留到具体实现时讨论，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
 
-优先接通 CLI 当前使用的 Messages，再扩展 Chat Completions 和 Generate Content。现有协议忽略工具定义，共用的历史投影只取正文。[Protocol::tool_identify](../src/protocol.rs) 默认仍为 `unimplemented!`，在协议开始产生调用前要解决同名调用、缺少协议 id 时的本地配对。逐协议验证声明、参数碎片、停止原因、签名和结果回传。尤其要核对要求结构化参数的协议如何表达截断调用，不能丢弃本地原文或把残缺参数当成有效调用执行。
+[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。Chat Completions 和 Generate Content 的工具协议后续再接。
 
 扩展[本地 HTTP 测试](../src/frontend/tests/http.rs)，在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
 
@@ -87,11 +81,11 @@
 | [模拟 Fly](../src/frontend/tests.rs) 和 [TUI 按键](../src/frontend/tui/tests.rs) | 历史截断、只读保护、失败后拦截发送、保留草稿、重试和编辑后续聊 |
 | [本地 HTTP](../src/frontend/tests/http.rs) | 三种协议的请求 JSON、SSE 增量、本地历史和正文修订后的第二次请求 |
 
-实际使用中观察到过 Google 返回 HTTP 402，错误内容为预付额度耗尽。该次请求只验证了失败路径。真实服务商成功返回正文以及编辑后继续对话，仍需另行验证。
+实际使用中观察到过 Google 返回 HTTP 402，错误内容为预付额度耗尽。该次请求只验证了失败路径。后续 DeepSeek OneShot 验证见本页开头。
 
 ## 纯文本协议如何读写历史
 
-每个 Launch 先产生一条用户输入，每个 Burn 按顺序拼接正文元素，仅在拼接结果非空时生成一条模型消息。正在发起的 Launch 只有用户输入。思考概述保存在本地，沿用旧版的请求格式，不把思考拼入下一轮正文。
+每个 Launch 只产生一次用户输入。Chat Completions 和 Generate Content 按 Burn 拼接正文。Messages 额外保留带签名或伴随工具调用的思考块，并把同一 Burn 的全部工具结果合并为紧跟在调用之后的一条 user 消息。
 
 | 协议 | 系统提示 | 响应元素的边界 |
 | --- | --- | --- |
@@ -109,7 +103,7 @@ ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  p
 
 ## 从流式预览到历史
 
-Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 依次传递 Delta 和结束事件。OneShot 等待事件并写入标准输出，TUI 在按键之间轮询。Ctrl+G 请求中止，实际停止时间取决于 Pilot 下一次检查，不能打断已经阻塞的同步读取。
+Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 依次传递 Delta、批量审批和结束事件。OneShot 等待事件并写入标准输出，TUI 在按键之间轮询。Ctrl+G 请求中止，实际停止时间取决于 Pilot 下一次检查，不能打断已经阻塞的同步读取。
 
 - 收到 Landed 时，Session 追加一次已落定的 Launch，包括 Aborted 和 Failed。TUI 从 Program 重建可选行，未完成的预览随之消失。
 - 最后一轮为 Failed 时，TUI 在 Agent 名下用红色 ✗ 显示错误。这一行不能作为模型正文编辑。直接发送会保留草稿，提示“上一轮请求失败，请先重试或编辑历史”。选中用户输入按 r 重试，或按 Enter 编辑。
@@ -120,7 +114,7 @@ Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 依�
 
 ## 手动跑一次 Response
 
-下面用内存测试构造五个 Chunk。当前三种纯文本协议不会产生其中的工具调用和签名。每行一个 Chunk，括号里的数字是输出元素的 index。
+下面用内存测试构造五个 Chunk。Messages 可以产生其中的工具调用和签名。每行一个 Chunk，括号里的数字是输出元素的 index。
 
 ~~~text
 1  (0) Reasoning("需要先")
@@ -142,7 +136,7 @@ finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出
 
 第四个 Chunk 到达时参数还不是完整 JSON；组装时保留同一调用的完整参数字符串。这里的 index 只用于组装本次模型响应，与调用和执行结果之间的 identity 不同。
 
-若第五个 Chunk 尚未到达就收到 Length，保留第四个 Chunk 中的原始参数。若 JSON 解析报告意外到达输入末尾，生成同一 identity 的 Outcome::IncompleteArguments。将来接入工具报文时还需把这条反馈编码到后续请求中。若连接直接断开且没有终止原因，则按断流处理。
+若第五个 Chunk 尚未到达就收到 Length，保留第四个 Chunk 中的原始参数。若 JSON 解析报告意外到达输入末尾，生成同一 identity 的 Outcome::IncompleteArguments。Messages 将该反馈编码到后续请求中。若连接直接断开且没有终止原因，则按断流处理。
 
 ## 编辑后的历史
 
@@ -160,7 +154,7 @@ finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出
 
 把「待读取」改成「已查到」，或把「我查下配置」改成「我查下日志」，都保留 A、B、签名 a、b、c、调用和结果 8080。
 
-即使思考「我想看 A」紧挨着正文「看 A」，把正文改成「看 B」后，Program 和下一次 Fly 读到的历史仍保留原来的思考和签名。三种纯文本协议只将修订后的「看 B」作为这段回答发送给服务商。
+即使思考「我想看 A」紧挨着正文「看 A」，把正文改成「看 B」后，Program 和下一次 Fly 读到的历史仍保留原来的思考和签名。Messages 回传带签名的思考和修订后的正文，另外两种纯文本协议只回传修订后的正文。
 
 ## 工作笔记：认得类型，却想不起下一行怎么写
 

@@ -309,3 +309,31 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
         assert_eq!(matches!(turn.landing, Some((Landing::Aborted, _))), mode != 2);
     }
 }
+
+#[test]
+fn messages_preserves_missing_ids_and_truncation_without_executing_a_placeholder() {
+    use crate::protocol::messages::Messages;
+    let stream = sse::<Messages>(
+        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"get_time","input":{}}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"get_time","input":{}}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"x\":"}}
+data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}
+"#
+        .into(),
+    );
+    let mut burn = receive(stream, &Recorder::default()).unwrap();
+    resolve_batch(&Shiomi::default(), &mut burn, &Recorder::default()).unwrap();
+    assert_ne!(burn.results[0].identity, burn.results[1].identity);
+    assert!(matches!(burn.results[0].outcome, Outcome::Unresolved));
+    assert!(matches!(burn.results[1].outcome, Outcome::IncompleteArguments));
+    let mut turn = launch();
+    turn.trajectory.push(burn);
+    let wire = json!(Messages::request("model", json!({}), "", &[], [&turn]));
+    let messages = &wire["messages"];
+    for i in 0..2 {
+        assert_eq!(messages[1]["content"][i]["id"], messages[2]["content"][i]["tool_use_id"]);
+        assert_eq!(messages[1]["content"][i]["input"], json!({}));
+    }
+    assert!(messages[2]["content"][1]["content"].as_str().unwrap().contains(r#"{"x":"#));
+}

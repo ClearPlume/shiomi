@@ -9,9 +9,9 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 ## 当前阶段（目标变更时更新本节）
 
-纯文本架构重构已收尾。OneShot 和 TUI 已接入 Session。三种协议的流式对话和编辑后续聊通过本地 HTTP 测试，真实服务商的成功对话仍待验证。详见[验证范围](docs/implementation.md#收尾验证)。
+OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结果回传。全局工具与 TOML 权限、审批草稿和 Craft 多步循环已接入。默认 Ask，管道输入结束后若需人工决定则整批不执行并报错退出。参见[验证和复跑](docs/implementation.md#现在接到哪里)。
 
-**工具核心已完成，全局设置、Craft 循环和批量审批已定设计，尚未实现。** 内存工具已验证注册、参数校验、摘要和一次性执行。当前 CLI 仍传空工具列表。下次从[全局资源与会话](docs/architecture.md#全局资源与会话)、[执行规则](docs/design.md#工具调用的处理规则)和[实现顺序与验收](docs/implementation.md#工具阶段从这里开始)接续。现有 `Craft.tools`、`Binding.tools`、Session 级策略和单次审批接口均待调整。
+**下一步接 TUI 审批与工具管理。** 目前 Session 自动提交策略可决定的整批，尚无交互审批、进度展示和 `/tools`。接续时阅读[全局资源与会话](docs/architecture.md#全局资源与会话)、[执行规则](docs/design.md#工具调用的处理规则)和[验收样例](docs/implementation.md#验收样例)。之后再接其余内置工具、Chat Completions 和 Generate Content 工具协议。
 
 首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
 
