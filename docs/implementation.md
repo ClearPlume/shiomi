@@ -70,12 +70,21 @@ try {
 | ContentFilter 带调用，或只返回正文 | 前者正常处理并回传，后者直接落定 |
 | 第 20 步分别返回最终正文、多个调用 | 前者正常结束，后者处理完整批才提示上限。均无第 21 次请求，客户端提示不混入历史 |
 
+### 实例配置与系统指令验收（待实现）
+
+按[实例配置与系统指令](design.md#实例配置与系统指令)迁移 [CLI](../src/main.rs)、[提示词加载](../src/prompt.rs)、[服务商测试入口](../tests/common/mod.rs) 和 [OneShot 子进程](../src/frontend/tests/http.rs)。移除 `SHIOMI_CONFIG`、`PROMPT_PATH` 和 `PROMPT_FILES`。迁移后同步更新本文的复跑命令，用临时 `AGENT_HOME` 下的 `settings.toml` 测试独立权限，避免改动日常实例。
+
+| 临时目录中的操作 | 预期结果 |
+|---|---|
+| 仅指定实例名称，再指定 `AGENT_HOME` | 默认 home 为 `~/.shiomi/{AGENT_NAME}`。指定后从新的 home 读取设置和系统指令，旧环境变量不再生效 |
+| 用空目录启动 Sakura，再修改入口并重启 | 无设置文件时使用默认值。自动生成 `system/AGENTS.md`，首次 briefing 包含 `You are Sakura.`。重启保留用户修改 |
+| 保留模板注释，另加自写注释，再改写模板注释 | 仅精确匹配的模板注释从 briefing 中移除。自写和改写的注释保留，文件原文不变 |
+| 清空入口且不启用其他文件 | 重启不补写，briefing 为空。注意当前加载器会加上 `## 文件名` 标题 |
+| 新增 `AAA.md`，在 `/system` 查看、启用、移动、禁用 | 入口始终置顶且不可禁用。新文件默认禁用，启用后按列表顺序拼接，禁用后磁盘文件仍在 |
+| 交替保存 `/system` 和 `/tools` 的设置并重启 | 两部分设置都保留。若移走已启用的附加文件，新建会话时报出缺失文件 |
+| 同一实例另选 cwd，修改指令内容和顺序，再重试旧会话并打开新会话 | 两个会话共享 home，cwd 默认等于 home。新会话从 `<home>/system/` 加载最新内容，旧会话仍发送原 briefing |
+
 ### 环境快照与工具行验收（待实现）
-
-先核对 [CLI](../src/main.rs)、[提示词加载](../src/prompt.rs)、[服务商测试入口](../tests/common/mod.rs) 和 [OneShot 子进程](../src/frontend/tests/http.rs)。改用实例 home 后，移除对 `PROMPT_PATH` 的依赖，更新复跑命令。用临时目录验证以下行为。
-
-- 只提供名称时默认使用 `~/.shiomi/{AGENT_NAME}/settings.toml`。指定 `AGENT_HOME` 后默认配置随 home 改变，`SHIOMI_CONFIG` 只覆盖设置文件路径。
-- 同一实例的两个会话共享 home，默认 cwd 等于 home。另选 cwd 后仍从 home 按顺序加载提示词。修改提示词后，旧会话重试沿用原 briefing，新会话读到新内容。
 
 目前 [Launch](../src/program/launch.rs) 还没有环境字段。[Craft::fly](../src/flight.rs) 创建 Launch，`burn` 每次把历史和当前轮一起交给协议。前者适合采集一次快照，后者应复用它。按[环境设计](design.md#环境快照与会话工作区)扩展[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。
 

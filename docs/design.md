@@ -10,7 +10,7 @@ Shiomi 的一个出发点是：在可以调用工具的对话里，用户仍应�
 
 Burn.output 保存模型产生的 Element，包括正文、思考概述和工具调用。Burn.results 保存对各个调用的反馈，包括执行结果和未执行的原因，供下一次请求回传。同一响应可以发起多个调用，结果按调用的 identity 配对，即使两次调用使用同一个工具名也能区分。协议提供的可选 id 用于协议往返。
 
-## 环境快照与会话工作区
+## 实例配置与系统指令
 
 一个 Shiomi 实例运行一个 Agent。以 Sakura 为例，打开新会话时，她仍能访问同一份提示词、技能和工作文件。每个会话有独立的历史和策略覆盖。模型、服务商和协议由 Binding 记录，不决定 Agent 的身份。
 
@@ -18,10 +18,47 @@ Burn.output 保存模型产生的 Element，包括正文、思考概述和工具
 |---|---|
 | `AGENT_NAME` | Agent 名称，例如 `Sakura` |
 | `AGENT_HOME` | 可指定实例工作区，默认 `~/.shiomi/{AGENT_NAME}` |
-| `SHIOMI_CONFIG` | 可指定设置文件，默认 `<home>/settings.toml` |
-| `PROMPT_FILES` | 按列出的顺序加载提示词，相对路径基于 `home`，移除 `PROMPT_PATH` |
 
-创建会话时将拼好的 briefing 存入 Program。之后即使磁盘上的提示词发生变化，当前会话编辑、重试和续聊都沿用原 briefing。新会话读取当时的文件。技能由实例管理，具体加载机制留待后续实现。
+设置文件固定为 `<home>/settings.toml`，缺失时使用默认设置。系统指令集中放在 `<home>/system/`。例如 Sakura 的工作区可以这样组织。
+
+```text
+Sakura/
+├── settings.toml
+└── system/
+    ├── AGENTS.md
+    ├── SOUL.md
+    ├── TOOLS.md
+    └── USER.md
+```
+
+### 固定入口
+
+`system/AGENTS.md` 始终最先加载。若入口缺失，Shiomi 自动创建所需目录和入口文件。以 `AGENT_NAME=Sakura` 为例，初始内容如下。
+
+```markdown
+<!-- shiomi: You can freely edit this file. This comment is automatically removed from the system prompt. -->
+
+You are Sakura.
+```
+
+Shiomi 只在创建模板时填入名称。已有文件即使为空也不补写或覆盖。加载入口时，只从交给模型的内容中移除与上面完全一致的模板注释，保留用户改写的注释和其他注释，磁盘原文不变。
+
+### 加载顺序与 /system
+
+`settings.toml` 的 `[system]` 表只列出入口之外已启用的文件。文件名相对于 `system/`，数组顺序就是加载顺序。
+
+```toml
+[system]
+files = ["SOUL.md", "USER.md", "TOOLS.md"]
+```
+
+TUI 的 `/system` 自动发现目录中的文件，支持查看内容。`AGENTS.md` 固定置顶，不可禁用或移动。其余文件可以启用、禁用和排序。新发现且未列入配置的文件默认禁用。禁用只从列表移除，文件留在磁盘上。
+
+创建会话时，Shiomi 按上例依次拼接 AGENTS、SOUL、USER、TOOLS 四个文件的内容，将结果作为 briefing 存入 Program。未配置列表或列表为空时只加载入口，此时空入口允许得到空的系统指令。若列表中的文件缺失，明确报告缺少的文件，停止创建该会话。
+
+文件内容、启用状态和顺序的变化只影响新会话。当前会话编辑、重试和续聊都沿用原 briefing。技能由实例管理，具体加载机制留待后续实现。
+
+## 环境快照与会话工作区
 
 客户端在发起每个 Launch 时记录当时的完整环境。发给模型的 `environment_context` 保持精简。首轮在用户输入前提供一份，之后仅在环境相对上一轮变化时提供新的完整快照。每次构造请求都从保留的历史重新得出这些位置，后续 Burn 不重复追加。
 
