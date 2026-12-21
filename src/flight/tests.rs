@@ -1,5 +1,6 @@
 use super::*;
 use crate::protocol::{Chunk, Extracted, Piece, PieceKind::*};
+use crate::tool::ToolSpec;
 use serde::Serialize;
 use serde_json::json;
 use std::cell::RefCell;

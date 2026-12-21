@@ -1,5 +1,4 @@
 use crate::program::launch::Launch;
-use crate::tool::ToolSpec;
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -20,7 +19,6 @@ pub struct Binding {
     pub provider: String,
     pub protocol: String,
     pub model: String,
-    pub tools: Vec<ToolSpec>,
 }
 
 impl Program {

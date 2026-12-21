@@ -12,9 +12,6 @@ pub enum Mismatch {
 
     // 仅在 !MODEL_SWITCH 时
     Model { stored: String, current: String },
-
-    // 定义不同的工具名
-    Tools(Vec<String>),
 }
 
 pub fn open() -> Result<Opened, Error> {

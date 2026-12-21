@@ -67,7 +67,7 @@ where
 {
     let server = listener.try_clone().unwrap();
     let worker = thread::spawn(move || [reply(&server, sse), reply(&server, sse)]);
-    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, vec![]);
+    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, Default::default());
     let mut session = Session::open(Opened::Live(Program::new(craft.binding(), "规则".into())), craft);
 
     session.send("问题".into(), None).unwrap();

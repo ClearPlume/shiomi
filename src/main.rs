@@ -57,7 +57,12 @@ where
     M: ModelFor<Pv> + Send + Sync + 'static,
     P: Protocol + Send + Sync + 'static,
 {
-    let craft = Craft::new(protocol, provider, model, reasoning, vec![]);
+    let path = std::env::var_os("SHIOMI_CONFIG")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".shiomi/settings.toml")))
+        .ok_or_else(|| Error::Config(ConfigError::NotSet("SHIOMI_CONFIG")))?;
+    let app = shiomi::app::Shiomi::open(path, vec![])?;
+    let craft = Craft::new(protocol, provider, model, reasoning, app);
     let briefing = prompt::briefing()?;
 
     let session = Session::open(Opened::Live(Program::new(craft.binding(), briefing)), craft);

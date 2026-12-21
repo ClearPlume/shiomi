@@ -1,5 +1,4 @@
 use super::relay::{Event, Flight, Relay};
-use crate::frontend::policy::Policies;
 use shiomi::error::Error;
 use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
@@ -12,7 +11,6 @@ use std::sync::{Arc, mpsc::TryRecvError};
 pub struct Session<F> {
     program: Arc<Program>,
     read_only: Option<Mismatch>,
-    pub policies: Policies,
     fly: Arc<F>,
     flight: Option<Flight>,
 }
@@ -31,7 +29,6 @@ impl<F: Fly> Session<F> {
         Self {
             program: Arc::new(program),
             read_only,
-            policies: Policies::default(),
             fly: Arc::new(fly),
             flight: None,
         }

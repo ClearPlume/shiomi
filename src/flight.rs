@@ -1,4 +1,5 @@
 pub mod response;
+use crate::app::Shiomi;
 
 use crate::error::Error;
 use crate::flight::response::{Delta, Response};
@@ -9,7 +10,7 @@ use crate::protocol::stream::StreamBody;
 use crate::protocol::{Protocol, Serves, StopReason, json};
 use crate::provider::ModelFor;
 use crate::request::Reasoning;
-use crate::tool::{Outcome, RegisteredTool, ToolCall, ToolResult, ToolSpec, Verdict};
+use crate::tool::{Outcome, ToolCall, ToolResult, Verdict};
 use chrono::Local;
 use std::io::BufReader;
 use std::iter::once;
@@ -22,21 +23,21 @@ pub trait Pilot {
 }
 
 pub struct Craft<P, V, M> {
-    protocol: P,
+    _protocol: P,
     provider: V,
     model: M,
     reasoning: Reasoning,
-    tools: Vec<RegisteredTool>,
+    app: Shiomi,
 }
 
 impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
-    pub fn new(protocol: P, provider: V, model: M, reasoning: Reasoning, tools: Vec<RegisteredTool>) -> Self {
+    pub fn new(protocol: P, provider: V, model: M, reasoning: Reasoning, app: Shiomi) -> Self {
         Self {
             provider,
             model,
             reasoning,
-            tools,
-            protocol,
+            app,
+            _protocol: protocol,
         }
     }
 
@@ -45,15 +46,11 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
             provider: V::NAME.to_string(),
             protocol: P::NAME.to_string(),
             model: self.model.name().to_string(),
-            tools: self.tools.iter().map(|tool| tool.spec.clone()).collect(),
         }
     }
 
-    pub fn tools(&self) -> Vec<&ToolSpec> {
-        self.tools.iter().map(|tool| &tool.spec).collect()
-    }
-
     pub fn fly(&self, program: &Program, directive: String, pilot: &impl Pilot) -> Result<Launch, Error> {
+        let _active = self.app.running();
         let model_name = self.model.name();
         let url = V::url(model_name);
         let key = self.provider.key()?;
@@ -84,12 +81,10 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
     ) -> Result<Response<P>, Error> {
         log::trace!("{headers:?}");
 
-        let Program {
-            briefing, binding, launches, ..
-        } = program;
+        let Program { briefing, launches, .. } = program;
 
         let reasoning = V::reasoning(self.reasoning);
-        let request = P::request(model_name, reasoning, briefing, &binding.tools, launches.iter().chain(once(launch)));
+        let request = P::request(model_name, reasoning, briefing, &self.app.specs(), launches.iter().chain(once(launch)));
 
         log::debug!("request sent: {} with {}", V::NAME, model_name);
 

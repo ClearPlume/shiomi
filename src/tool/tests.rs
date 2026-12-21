@@ -1,5 +1,5 @@
 use super::*;
-use crate::{flight::Craft, model::DeepSeek, protocol::messages::Messages, provider::deepseek::DS, request::Reasoning};
+use crate::app::Shiomi;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::{
@@ -71,14 +71,14 @@ impl Tool for Read {
 }
 
 #[test]
-fn craft_binds_heterogeneous_tools_with_derived_schemas() {
+fn app_registers_heterogeneous_tools_with_derived_schemas() {
     let tools = vec![RegisteredTool::new(Ping), RegisteredTool::new(Read::default())];
-    let craft = Craft::new(Messages, DS, DeepSeek::Flash, Reasoning::Low, tools);
-    let binding = craft.binding();
-    assert_eq!(binding.tools.len(), 2);
-    assert_eq!(binding.tools[0].name, "ping");
-    assert_eq!(binding.tools[0].parameters["type"], "object");
-    let spec = &binding.tools[1];
+    let app = Shiomi::open(std::env::temp_dir().join("shiomi-schema-test.toml"), tools).unwrap();
+    let specs = app.specs();
+    assert_eq!(specs.len(), 2);
+    assert_eq!(specs[0].name, "ping");
+    assert_eq!(specs[0].parameters["type"], "object");
+    let spec = &specs[1];
     assert_eq!(spec.name, "read");
     assert_eq!(spec.description, Read::DESCRIPTION);
     let schema = &spec.parameters;
@@ -87,7 +87,7 @@ fn craft_binds_heterogeneous_tools_with_derived_schemas() {
     assert_eq!(schema["properties"]["path"]["type"], "string");
     assert_eq!(schema["properties"]["limit"]["type"], json!(["integer", "null"]));
     assert_eq!(schema["additionalProperties"], false);
-    assert_eq!(craft.tools()[1].parameters, *schema);
+    assert_eq!(app.specs()[1].parameters, *schema);
 }
 
 #[test]

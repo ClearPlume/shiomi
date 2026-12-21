@@ -1,5 +1,6 @@
 use crate::error::{ConfigError, Error};
 
+pub mod app;
 pub mod error;
 pub mod flight;
 pub mod model;

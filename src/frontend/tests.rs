@@ -80,7 +80,6 @@ pub(super) fn program() -> Program {
             provider: "v".into(),
             model: "m".into(),
             protocol: "p".into(),
-            tools: vec![],
         },
         "brief".into(),
     )
@@ -165,7 +164,7 @@ fn directive_replaces_exactly_one_suffix() {
 fn read_only_rejects_all_changes() {
     let mut p = program();
     p.launches.push(launch("原文").land(Landing::Stop));
-    let (mut s, rx) = session(Opened::ReadOnly(p, Mismatch::Tools(vec![])));
+    let (mut s, rx) = session(Opened::ReadOnly(p, Mismatch::Model { stored: "a".into(), current: "b".into() }));
     assert!(s.send("新".into(), None).is_err());
     assert!(s.send("改".into(), Some(0)).is_err());
     assert!(s.edit_text(0, 0, 0, "改".into()).is_err());
