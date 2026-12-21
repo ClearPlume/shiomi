@@ -1,3 +1,4 @@
+pub mod approval;
 use crate::error::Error;
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
