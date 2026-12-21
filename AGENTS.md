@@ -21,6 +21,8 @@ TUI `/system` 已支持查看、启用、禁用和排序，保存时保留工具
 
 接下来用 Rust 实现[九个文件工具](docs/design.md#文件工具)，并按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整 TUI。相对路径统一按本轮 `cwd` 解析，`home` 沿用普通目录的审批规则。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
 
+后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。讨论日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
+
 作者在本机整理了协议资料快照，位于 `%USERPROFILE%\Documents\证道拾遗\协议参考\2026-10-04`，不在仓库内。到具体协议实现时再按协议和主题查阅，注意区分快照日期与当前协议版本。
 
 ## 修改时保留的语义
