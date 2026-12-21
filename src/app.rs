@@ -63,6 +63,10 @@ impl Shiomi {
         self.0.settings.lock().unwrap().tools.get(name).copied().unwrap_or_default()
     }
 
+    pub(crate) fn enabled(&self, name: &str) -> Option<&RegisteredTool> {
+        self.0.tools.iter().find(|t| t.spec.name == name && self.policy(name) != Policy::Disabled)
+    }
+
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.0
             .tools

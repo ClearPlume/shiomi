@@ -90,7 +90,7 @@ pub struct PreparedCall<'a> {
 }
 
 impl PreparedCall<'_> {
-    /// Only the outcome belongs in history. The optional summary is for the UI.
+    /// Keep the display summary separate from the full outcome sent to the model.
     pub fn resolve(self, verdict: Verdict) -> (Outcome, Option<String>) {
         let grant = match verdict {
             Verdict::Deny(note) => return (Outcome::Denied(note), None),
@@ -113,6 +113,7 @@ pub struct ToolCall {
     pub id: Option<String>,
     pub name: String,
     pub arguments: String,
+    pub description: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -121,9 +122,10 @@ pub struct ToolResult {
     pub id: Option<String>,
     pub name: String,
     pub outcome: Outcome,
+    pub description: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub enum Outcome {
     Executed { grant: Grant, success: bool, detail: String },
     Denied(Option<String>),
@@ -138,7 +140,7 @@ pub enum Verdict {
     Deny(Option<String>),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub enum Grant {
     Asked,
     Policy,
@@ -150,6 +152,7 @@ impl ToolResult {
             identity: call.identity.clone(),
             id: call.id.clone(),
             name: call.name.clone(),
+            description: None,
             outcome,
         }
     }

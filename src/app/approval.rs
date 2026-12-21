@@ -67,6 +67,7 @@ mod tests {
                     identity: n.to_string(),
                     id: None,
                     name: "ping".into(),
+                    description: None,
                     arguments: "{}".into(),
                 },
                 failure: None,

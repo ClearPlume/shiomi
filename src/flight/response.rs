@@ -72,6 +72,7 @@ fn assemble<P: Protocol>(index: usize, pieces: Vec<PieceKind>) -> Result<Element
                     identity: P::tool_identify(id.as_ref(), &name),
                     id,
                     name,
+                    description: None,
                     arguments: String::new(),
                 }));
             }
@@ -87,16 +88,25 @@ impl<P: Protocol> Iterator for Response<P> {
     type Item = Result<Delta, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_until(&|| false)
+    }
+}
+
+impl<P: Protocol> Response<P> {
+    pub(crate) fn next_until(&mut self, aborted: &impl Fn() -> bool) -> Option<Result<Delta, Error>> {
         if self.stop.is_some() {
             return None;
         }
 
         loop {
+            if aborted() {
+                return None;
+            }
             if let Some(delta) = self.pending.next() {
                 return Some(Ok(delta));
             }
 
-            let Chunk { model, pieces } = match self.stream.next() {
+            let Chunk { model, pieces } = match self.stream.next_until(aborted) {
                 None => {
                     self.stop = self.stream.stop.take();
                     return None;

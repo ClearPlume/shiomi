@@ -1,8 +1,9 @@
+use shiomi::app::approval::Batch;
 use shiomi::error::Error;
 use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
 use shiomi::program::launch::Launch;
-use shiomi::tool::{ToolCall, Verdict};
+use shiomi::tool::Verdict;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -15,8 +16,8 @@ pub enum Event {
 }
 
 pub struct Approval {
-    pub call: ToolCall,
-    pub reply: Sender<Verdict>,
+    pub batch: Batch,
+    pub reply: Sender<Result<Option<Vec<Verdict>>, Error>>,
 }
 
 pub struct Relay {
@@ -30,6 +31,9 @@ pub struct Flight {
 }
 
 impl Flight {
+    pub fn aborted(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
+    }
     pub fn abort(&self) {
         self.gone.store(true, Ordering::Relaxed);
     }
@@ -57,10 +61,12 @@ impl Relay {
 }
 
 impl Pilot for Relay {
-    fn approve(&self, call: &ToolCall) -> Option<Verdict> {
+    fn approve(&self, batch: Batch) -> Result<Option<Vec<Verdict>>, Error> {
         let (reply, rx) = channel();
-        self.tx.send(Event::Approval(Approval { call: call.clone(), reply })).ok()?;
-        rx.recv().ok()
+        if self.tx.send(Event::Approval(Approval { batch, reply })).is_err() {
+            return Ok(None);
+        }
+        rx.recv().unwrap_or(Ok(None))
     }
 
     fn telemetry(&self, delta: Delta) {

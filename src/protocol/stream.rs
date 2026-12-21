@@ -29,12 +29,21 @@ impl<P: Protocol> Iterator for StreamBody<P> {
     type Item = Result<Chunk, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_until(&|| false)
+    }
+}
+
+impl<P: Protocol> StreamBody<P> {
+    pub(crate) fn next_until(&mut self, aborted: &impl Fn() -> bool) -> Option<Result<Chunk, Error>> {
         if self.stop.is_some() {
             return None;
         }
 
         let line = &mut String::new();
         loop {
+            if aborted() {
+                return None;
+            }
             line.clear();
 
             return match self.reader.read_line(line) {

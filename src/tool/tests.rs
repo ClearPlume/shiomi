@@ -110,6 +110,7 @@ fn custom_descriptions_leave_the_original_call_and_full_result_intact() {
         identity: "local".into(),
         id: Some("remote".into()),
         name: "read".into(),
+        description: None,
         arguments: r#"{ "path": "a.txt" }"#.into(),
     };
     let prepared = tool.prepare(&call.arguments).unwrap();

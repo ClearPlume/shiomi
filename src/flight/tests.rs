@@ -32,6 +32,7 @@ impl Protocol for Script {
             "both" => vec![(1, Text("我来检查。".into())), (2, call("a"))],
             "open" => vec![(2, ToolCallDelta(r#"{"path":"#.into()))],
             "close" => vec![(2, ToolCallDelta(r#""a.txt"}"#.into()))],
+            "third" => vec![(4, call("c")), (4, ToolCallDelta(r#"{"path":"c.txt"}"#.into()))],
             "other" => vec![(3, call("b")), (3, ToolCallDelta("{}".into()))],
             "echo" => vec![(0, Echo(json!("signature")))],
             "conflict" => vec![(1, Reasoning("x".into()))],
@@ -64,7 +65,7 @@ struct Recorder {
 }
 
 impl Pilot for Recorder {
-    fn approve(&self, _: &ToolCall) -> Option<Verdict> {
+    fn approve(&self, _: Batch) -> Result<Option<Vec<Verdict>>, Error> {
         panic!("unexpected approval request")
     }
 
@@ -87,14 +88,21 @@ fn launch() -> Launch {
     }
 }
 
+fn single<P: Protocol>(turn: Launch, first: Result<Response<P>, Error>, pilot: &impl Pilot) -> Result<Launch, Error> {
+    let mut first = Some(first);
+    run_launch(&Shiomi::default(), turn, pilot, |_| {
+        first.take().unwrap_or_else(|| Ok(sse("data: stop\n".into())))
+    })
+}
+
 fn run(script: &str) -> Launch {
-    receive(launch(), Ok(response(script)), &Recorder::default()).unwrap()
+    single(launch(), Ok(response(script)), &Recorder::default()).unwrap()
 }
 
 #[test]
 fn five_chunks_separate_display_from_history() {
     let pilot = Recorder::default();
-    let launch = receive(launch(), Ok(response("think signed both open close stop")), &pilot).unwrap();
+    let launch = single(launch(), Ok(response("think signed both open close stop")), &pilot).unwrap();
     assert!(matches!(&pilot.events.borrow()[..],
         [Delta::Model(m), Delta::Reasoning(a), Delta::Reasoning(b), Delta::Text(t), Delta::ToolCall { id: Some(id), name }]
         if m == "served" && a == "需要先" && b == "读取文件" && t == "我来检查。" && id == "a" && name == "read_file"));
@@ -104,11 +112,11 @@ fn five_chunks_separate_display_from_history() {
     assert!(matches!(&burn.output[0].content, Content::Reasoning(s) if s == "需要先读取文件"));
     assert_eq!(burn.output[0].echo, Some(json!("signature")));
     assert!(matches!(&burn.output[1].content, Content::Text(s) if s == "我来检查。"));
-    let calls: Vec<_> = launch.pending_calls().collect();
-    assert_eq!(calls[0].arguments, r#"{"path":"a.txt"}"#);
-    assert_eq!(calls[0].identity, "local-a");
-    assert!(burn.results.is_empty());
-    assert!(matches!(launch.landing, Some((Landing::Failed(_), _))));
+    let Content::ToolCall(call) = &burn.output[2].content else { panic!() };
+    assert_eq!(call.arguments, r#"{"path":"a.txt"}"#);
+    assert_eq!(call.identity, "local-a");
+    assert!(matches!(burn.results[0].outcome, Outcome::Unresolved));
+    assert_eq!(launch.trajectory.len(), 2);
 }
 
 #[test]
@@ -133,17 +141,16 @@ fn text_ends_once_and_preserves_the_generation_reason() {
 #[test]
 fn length_pairs_incomplete_arguments_with_the_correct_call() {
     let launch = run("both other open length");
-    assert!(matches!(launch.landing, Some((Landing::Length, _))));
+    assert_eq!(launch.trajectory.len(), 2);
     let burn = &launch.trajectory[0];
     assert!(matches!(&burn.output[1].content, Content::ToolCall(c) if c.arguments == r#"{"path":"#));
-    assert_eq!(burn.results.len(), 1);
+    assert_eq!(burn.results.len(), 2);
     let result = &burn.results[0];
     assert_eq!(result.identity, "local-a");
     assert_eq!(result.id.as_deref(), Some("a"));
     assert!(matches!(result.outcome, Outcome::IncompleteArguments));
-    let pending: Vec<_> = launch.pending_calls().collect();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].identity, "local-b");
+    assert_eq!(burn.results[1].identity, "local-b");
+    assert!(matches!(burn.results[1].outcome, Outcome::Unresolved));
 }
 
 #[test]
@@ -164,12 +171,12 @@ fn cancellation_and_request_failure_keep_previous_burns() {
         cancel_after_first: true,
         ..Default::default()
     };
-    let mut aborted = receive(previous, Ok(response("both stop")), &pilot).unwrap();
+    let mut aborted = single(previous, Ok(response("both stop")), &pilot).unwrap();
     assert_eq!(pilot.events.borrow().len(), 1);
     assert!(matches!(aborted.landing, Some((Landing::Aborted, _))));
     assert_eq!(aborted.trajectory.len(), 1);
     aborted.landing = None;
-    let failed = receive::<Script>(aborted, Err(Error::Protocol("broken".into())), &Recorder::default()).unwrap();
+    let failed = single::<Script>(aborted, Err(Error::Protocol("broken".into())), &Recorder::default()).unwrap();
     assert!(matches!(failed.landing, Some((Landing::Failed(msg), _)) if msg.contains("broken")));
     assert_eq!(failed.trajectory.len(), 1);
 }
@@ -185,7 +192,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         .into(),
     );
     let pilot = Recorder::default();
-    let turn = receive(launch(), Ok(response), &pilot).unwrap();
+    let turn = single(launch(), Ok(response), &pilot).unwrap();
     assert!(matches!(&pilot.events.borrow()[..],[Delta::Text(a),Delta::Text(b)] if a=="甲" && b=="乙"));
     let output = &turn.trajectory[0].output;
     assert_eq!(output.len(), 2);
@@ -202,9 +209,103 @@ fn a_final_delta_is_delivered_before_length_landing() {
         .into(),
     );
     let pilot = Recorder::default();
-    let turn = receive(launch(), Ok(response), &pilot).unwrap();
+    let turn = single(launch(), Ok(response), &pilot).unwrap();
     assert!(matches!(&pilot.events.borrow()[..],[Delta::Text(t)] if t=="最后"));
     assert!(matches!(turn.landing, Some((Landing::Length, _))));
     assert_eq!(turn.trajectory[0].stop, StopReason::Length);
     assert!(matches!(&turn.trajectory[0].output[0].content,Content::Text(t) if t=="最后"));
+}
+
+#[test]
+fn feedback_continues_even_when_every_call_failed_and_stops_before_request_21() {
+    for last in ["say stop", "both other open length"] {
+        let turn = run_launch(&Shiomi::default(), launch(), &Recorder::default(), |l| {
+            assert!(l.trajectory.len() < 20);
+            Ok(response(match l.trajectory.len() {
+                0 => "both open length",
+                19 => last,
+                _ => "other filter",
+            }))
+        })
+        .unwrap();
+        assert_eq!(turn.trajectory.len(), 20);
+        assert!(matches!(turn.trajectory[0].results[0].outcome, Outcome::IncompleteArguments));
+        if last == "say stop" {
+            assert!(matches!(turn.landing, Some((Landing::Stop, _))));
+        } else {
+            assert!(matches!(turn.landing, Some((Landing::Length, _))));
+            assert_eq!(turn.trajectory[19].results.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn batch_execution_obeys_output_order_and_commit_boundary() {
+    use crate::app::approval::Choice;
+    use crate::tool::{RegisteredTool, Tool};
+    use std::sync::{Arc, Mutex};
+    type Log = Arc<Mutex<Vec<String>>>;
+    struct Read(Log);
+    impl Tool for Read {
+        const NAME: &'static str = "read_file";
+        const DESCRIPTION: &'static str = "read";
+        type Args = serde_json::Value;
+        type Output = String;
+        fn invoke(&self, args: Self::Args) -> Result<String, String> {
+            self.0.lock().unwrap().push(args["path"].to_string());
+            Ok("done".into())
+        }
+    }
+    struct Reviewer(Log, usize);
+    impl Pilot for Reviewer {
+        fn approve(&self, mut batch: Batch) -> Result<Option<Vec<Verdict>>, Error> {
+            assert_eq!(batch.items.len(), 3);
+            batch.items[2].choice = Some(Choice::Once);
+            batch.items[1].choice = Some(Choice::Deny(Some("skip".into())));
+            batch.items[0].choice = Some(Choice::Once);
+            assert!(self.0.lock().unwrap().is_empty());
+            if self.1 == 0 {
+                return Ok(None);
+            }
+            batch.submit()
+        }
+        fn telemetry(&self, _: Delta) {}
+        fn aborted(&self) -> bool {
+            self.1 == 1 && !self.0.lock().unwrap().is_empty()
+        }
+    }
+    for mode in 0..3 {
+        let log = Log::default();
+        let app = Shiomi::open(
+            std::env::temp_dir().join("shiomi-batch-test.toml"),
+            vec![RegisteredTool::new(Read(log.clone()))],
+        )
+        .unwrap();
+        let turn = run_launch(&app, launch(), &Reviewer(log.clone(), mode), |l| {
+            Ok(response(if l.trajectory.is_empty() {
+                "both open close other third stop"
+            } else {
+                assert_eq!(mode, 2);
+                assert_eq!(l.trajectory[0].results.len(), 3);
+                "say stop"
+            }))
+        })
+        .unwrap();
+        let results = &turn.trajectory[0].results;
+        assert_eq!(results.len(), 3);
+        assert_eq!(log.lock().unwrap().len(), mode);
+        if mode == 0 {
+            assert!(results.iter().all(|r| matches!(r.outcome, Outcome::Aborted)));
+        } else {
+            assert!(matches!(&results[1].outcome,Outcome::Denied(Some(note)) if note=="skip"));
+            assert_eq!(results[0].description.as_deref(), Some("done"));
+            assert_eq!(log.lock().unwrap()[0], "\"a.txt\"");
+            if mode == 1 {
+                assert!(matches!(results[2].outcome, Outcome::Aborted));
+            } else {
+                assert_eq!(log.lock().unwrap()[1], "\"c.txt\"");
+            }
+        }
+        assert_eq!(matches!(turn.landing, Some((Landing::Aborted, _))), mode != 2);
+    }
 }

@@ -1,23 +1,26 @@
 pub mod response;
-use crate::app::Shiomi;
+use crate::app::{
+    Shiomi,
+    approval::{Batch, Review},
+};
 
 use crate::error::Error;
 use crate::flight::response::{Delta, Response};
 use crate::program::content::Content;
-use crate::program::launch::{Landing, Launch};
+use crate::program::launch::{Burn, Landing, Launch};
 use crate::program::{Binding, Program};
 use crate::protocol::stream::StreamBody;
 use crate::protocol::{Protocol, Serves, StopReason, json};
 use crate::provider::ModelFor;
 use crate::request::Reasoning;
-use crate::tool::{Outcome, ToolCall, ToolResult, Verdict};
+use crate::tool::{Outcome, ToolResult, Verdict};
 use chrono::Local;
 use std::io::BufReader;
 use std::iter::once;
 use ureq::http::HeaderValue;
 
 pub trait Pilot {
-    fn approve(&self, call: &ToolCall) -> Option<Verdict>;
+    fn approve(&self, batch: Batch) -> Result<Option<Vec<Verdict>>, Error>;
     fn telemetry(&self, delta: Delta);
     fn aborted(&self) -> bool;
 }
@@ -64,11 +67,7 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
             landing: None,
         };
 
-        if pilot.aborted() {
-            return Ok(launch.land(Landing::Aborted));
-        }
-        let response = self.burn(program, &launch, model_name, &url, &headers);
-        receive(launch, response, pilot)
+        run_launch(&self.app, launch, pilot, |turn| self.burn(program, turn, model_name, &url, &headers))
     }
 
     fn burn(
@@ -116,50 +115,113 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
     }
 }
 
-// Only text turns can run to completion until tool execution is connected.
-fn receive<P: Protocol>(mut launch: Launch, response: Result<Response<P>, Error>, pilot: &impl Pilot) -> Result<Launch, Error> {
-    let mut response = match response {
-        Ok(response) => response,
-        Err(error) => return launch.fail(error),
-    };
+pub const MAX_BURNS: usize = 20;
+
+fn run_launch<P: Protocol>(
+    app: &Shiomi,
+    mut launch: Launch,
+    pilot: &impl Pilot,
+    mut request: impl FnMut(&Launch) -> Result<Response<P>, Error>,
+) -> Result<Launch, Error> {
     loop {
         if pilot.aborted() {
             return Ok(launch.land(Landing::Aborted));
         }
-        let delta = response.next();
+        if launch.trajectory.len() >= MAX_BURNS {
+            return Ok(launch.land(Landing::Length));
+        }
+        let response = request(&launch).and_then(|response| receive(response, pilot));
         if pilot.aborted() {
             return Ok(launch.land(Landing::Aborted));
         }
-        match delta {
-            Some(Ok(delta)) => pilot.telemetry(delta),
-            Some(Err(error)) => return launch.fail(error),
-            None => break,
-        }
-    }
-
-    let mut burn = match response.finish() {
-        Ok(burn) => burn,
-        Err(error) => return launch.fail(error),
-    };
-    let stop = burn.stop;
-    if stop == StopReason::Length {
-        for element in &burn.output {
-            let Content::ToolCall(call) = &element.content else {
-                continue;
-            };
-            if serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments).is_err_and(|error| error.is_eof()) {
-                burn.results.push(ToolResult::new(call, Outcome::IncompleteArguments));
+        let mut burn = match response {
+            Ok(burn) => burn,
+            Err(e) => return launch.fail(e),
+        };
+        let decision = resolve_batch(app, &mut burn, pilot);
+        let stop = burn.stop;
+        let calls = !burn.results.is_empty();
+        launch.trajectory.push(burn);
+        match decision {
+            Err(error) => return launch.fail(error),
+            Ok(false) => return Ok(launch.land(Landing::Aborted)),
+            Ok(true) if calls => continue,
+            Ok(true) => {
+                return Ok(launch.land(match stop {
+                    StopReason::Length => Landing::Length,
+                    StopReason::ContentFilter => Landing::ContentFilter,
+                    StopReason::Stop => Landing::Stop,
+                }));
             }
         }
     }
-    launch.trajectory.push(burn);
-    let landing = match stop {
-        StopReason::Length => Landing::Length,
-        StopReason::ContentFilter => Landing::ContentFilter,
-        StopReason::Stop if launch.pending_calls().next().is_some() => Landing::Failed("tool execution is not implemented".into()),
-        StopReason::Stop => Landing::Stop,
+}
+
+fn receive<P: Protocol>(mut response: Response<P>, pilot: &impl Pilot) -> Result<Burn, Error> {
+    while let Some(delta) = response.next_until(&|| pilot.aborted()) {
+        if pilot.aborted() {
+            break;
+        }
+        pilot.telemetry(delta?);
+    }
+    response.finish()
+}
+
+// Prepared closures borrow the registry and stay on this thread. Only the review crosses the channel.
+fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bool, Error> {
+    let mut prepared = Vec::new();
+    let mut items = Vec::new();
+    for element in &mut burn.output {
+        let Content::ToolCall(call) = &mut element.content else { continue };
+        let result =
+            if burn.stop == StopReason::Length && serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments).is_err_and(|e| e.is_eof()) {
+                Err(Outcome::IncompleteArguments)
+            } else {
+                app.enabled(&call.name)
+                    .ok_or(Outcome::Unresolved)
+                    .and_then(|tool| tool.prepare(&call.arguments))
+            };
+        if let Ok(ready) = &result {
+            call.description = Some(ready.description.clone());
+        }
+        items.push(Review {
+            call: call.clone(),
+            failure: result.as_ref().err().cloned(),
+            choice: None,
+        });
+        prepared.push((call, result));
+    }
+    let count = prepared.iter().filter(|(_, r)| r.is_ok()).count();
+    let decision = if count == 0 {
+        Ok(Some(vec![]))
+    } else if pilot.aborted() {
+        Ok(None)
+    } else {
+        pilot.approve(Batch { app: app.clone(), items })
+    }
+    .and_then(|reply| match reply {
+        Some(v) if v.len() != count => Err(Error::Session("审批结果数量不匹配".into())),
+        other => Ok(other),
+    });
+    let (mut verdicts, status) = match decision {
+        Ok(Some(v)) => (v.into_iter(), Ok(true)),
+        Ok(None) => (vec![].into_iter(), Ok(false)),
+        Err(e) => (vec![].into_iter(), Err(e)),
     };
-    Ok(launch.land(landing))
+    for (call, ready) in prepared {
+        let (outcome, description) = match ready {
+            Err(reason) => (reason, None),
+            Ok(ready) => match verdicts.next() {
+                None => (Outcome::Aborted, None),
+                Some(Verdict::Allow(_)) if pilot.aborted() => (Outcome::Aborted, None),
+                Some(v) => ready.resolve(v),
+            },
+        };
+        let mut result = ToolResult::new(call, outcome);
+        result.description = description;
+        burn.results.push(result);
+    }
+    status
 }
 
 #[cfg(test)]

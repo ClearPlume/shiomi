@@ -1,17 +1,19 @@
+use shiomi::app::approval::Batch;
+use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot, response::Delta};
 use shiomi::program::{Program, launch::Landing};
 use shiomi::protocol::{Protocol, Serves};
 use shiomi::provider::ModelFor;
 use shiomi::request::Reasoning;
-use shiomi::tool::{ToolCall, Verdict};
+use shiomi::tool::Verdict;
 use std::cell::RefCell;
 
 #[derive(Default)]
 struct Recorder(RefCell<Vec<Delta>>);
 
 impl Pilot for Recorder {
-    fn approve(&self, _: &ToolCall) -> Option<Verdict> {
-        None
+    fn approve(&self, _: Batch) -> Result<Option<Vec<Verdict>>, Error> {
+        Ok(None)
     }
     fn aborted(&self) -> bool {
         false

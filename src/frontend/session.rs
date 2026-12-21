@@ -102,9 +102,17 @@ impl<F: Fly> Session<F> {
         };
         match event {
             Some(Event::Delta(delta)) => Ok(Some(delta)),
-            Some(Event::Approval(_)) => {
-                // Dropping the reply sender releases the pilot without granting permission.
-                self.abort();
+            Some(Event::Approval(approval)) => {
+                let decision = if flight.aborted() {
+                    Ok(None)
+                } else {
+                    approval.batch.submit().and_then(|reply| {
+                        reply
+                            .map(Some)
+                            .ok_or_else(|| Error::Session("工具需要人工审批，当前输入已结束或界面不支持审批，无法审批".into()))
+                    })
+                };
+                let _ = approval.reply.send(decision);
                 Ok(None)
             }
             terminal => {

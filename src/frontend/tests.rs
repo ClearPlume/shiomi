@@ -164,7 +164,13 @@ fn directive_replaces_exactly_one_suffix() {
 fn read_only_rejects_all_changes() {
     let mut p = program();
     p.launches.push(launch("原文").land(Landing::Stop));
-    let (mut s, rx) = session(Opened::ReadOnly(p, Mismatch::Model { stored: "a".into(), current: "b".into() }));
+    let (mut s, rx) = session(Opened::ReadOnly(
+        p,
+        Mismatch::Model {
+            stored: "a".into(),
+            current: "b".into(),
+        },
+    ));
     assert!(s.send("新".into(), None).is_err());
     assert!(s.send("改".into(), Some(0)).is_err());
     assert!(s.edit_text(0, 0, 0, "改".into()).is_err());
@@ -193,6 +199,7 @@ fn editing_after_a_call_keeps_its_reasoning_and_signatures() {
         identity: "local-1".into(),
         id: Some("remote-1".into()),
         name: "read_file".into(),
+        description: None,
         arguments: "{}".into(),
     };
     let result = ToolResult::new(

@@ -38,18 +38,16 @@ impl<F: Fly> OneShot<F> {
             out.flush()?;
         }
         writeln!(out)?;
-        match self
-            .session
-            .program()
-            .launches
-            .last()
-            .and_then(|l| l.landing.as_ref())
-            .map(|(state, _)| state)
-        {
+        let launch = self.session.program().launches.last();
+        match launch.and_then(|l| l.landing.as_ref()).map(|(state, _)| state) {
             Some(Landing::Failed(reason)) => Err(Error::Session(reason.clone())),
             Some(Landing::Aborted) => Err(Error::Session("响应已中止".into())),
             Some(Landing::Length) => {
-                eprintln!("达到长度限制");
+                if launch.is_some_and(|l| l.trajectory.len() == shiomi::flight::MAX_BURNS && !l.trajectory.last().unwrap().results.is_empty()) {
+                    eprintln!("本轮执行已达上限（20 步），等待下一步指示。");
+                } else {
+                    eprintln!("达到长度限制");
+                }
                 Ok(())
             }
             Some(Landing::ContentFilter) => {
