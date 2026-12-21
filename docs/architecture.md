@@ -23,7 +23,7 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 | Settings | 读写全局 TOML，分别保存工具启用状态和默认执行策略。工具实例与运行时资源由工具集合管理。 |
 | Session | 协调 Program、执行线程和前端交互。按工具名持有当前会话的可选策略覆盖，未覆盖时读取当前全局策略。 |
 | Craft | 通过当前服务商、协议和模型发起请求，访问全局工具，控制整个 Launch 的执行。 |
-| Program | 保存 briefing、Binding 和历史。Binding 记录服务商、协议、模型，供恢复会话时判断兼容性。 |
+| Program | 保存 Binding 和历史。Binding 记录服务商、协议、模型，供恢复会话时判断兼容性。 |
 
 每次请求都从全局集合取得当前启用的工具声明。Craft 无需另存一份集合，Binding 也不保存工具清单。禁用或移除工具后，旧调用、结果和展示摘要仍可回看，工具清单变化本身不会让会话变成只读。模型切换、跨协议历史转换和会话持久化以后再讨论。
 
@@ -35,7 +35,7 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 
 Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例从 `<home>/settings.toml` 读取工具设置和系统指令的加载顺序。`/tools` 和 `/system` 共用设置写入逻辑。各自只改动对应部分，先保存文件，再更新内存。
 
-创建会话时，Shiomi 按[系统指令的加载规则](design.md#实例配置与系统指令)先读 `<home>/system/AGENTS.md`，再读取已启用的文件，拼成 briefing 存入 Program。拼接在首次请求前完成，无需模型发起工具调用。之后协议始终使用该 Program 的 briefing。文件内容和加载顺序的变化从新会话起生效。
+每次 Launch 开始时，Craft 向 Shiomi 获取系统指令。Shiomi 按[系统指令的加载规则](design.md#实例配置与系统指令)先读 `<home>/system/AGENTS.md`，再读取已启用的文件，拼成 briefing。Craft 在本轮每次请求时将同一份 briefing 交给协议。Program 不保存系统指令或其引用。
 
 ## 环境信息如何进入请求
 
@@ -55,7 +55,7 @@ Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例
 4. Craft 再次构造请求。此时同一个 Launch 里已经有调用和结果，模型据此回答“端口是 8080”。这次响应形成第二个 Burn。
 5. 本轮结束，Session 将完成的 Launch 纳入 Program。用户看见两次模型响应，历史里只有一次用户发起的轮次。
 
-因此 Program 保存 briefing、binding 和各轮 Launch；Launch 保存环境快照、directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
+因此 Program 保存 Binding 和各轮 Launch；Launch 保存环境快照、directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
 
 ## 工具定义与运行时调用
 

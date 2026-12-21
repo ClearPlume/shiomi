@@ -18,7 +18,7 @@ pub(crate) fn validate(file: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<String, Error> {
+pub(crate) fn ensure_entry(home: &Path, name: &str) -> Result<(), Error> {
     let dir = home.join("system");
     let entry = dir.join(ENTRY);
     fs::create_dir_all(&dir)?;
@@ -28,7 +28,13 @@ pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<Stri
         Err(e) => return Err(Error::Session(format!("{}: {e}", entry.display()))),
     }
 
-    let mut parts = vec![read(&entry)?.replace(COMMENT, "")];
+    Ok(())
+}
+
+pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<String, Error> {
+    ensure_entry(home, name)?;
+    let dir = home.join("system");
+    let mut parts = vec![read(&dir.join(ENTRY))?.replace(COMMENT, "")];
     for file in files {
         validate(file)?;
         parts.push(read(&dir.join(file))?);
@@ -40,15 +46,6 @@ pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<Stri
 mod tests {
     use super::*;
     use crate::app::{Policy, Shiomi, ToolSettings};
-    use crate::program::Binding;
-
-    fn binding() -> Binding {
-        Binding {
-            provider: "local".into(),
-            protocol: "test".into(),
-            model: "test".into(),
-        }
-    }
 
     #[test]
     fn entry_is_created_once_and_only_the_template_comment_is_removed() {
@@ -56,25 +53,25 @@ mod tests {
         fs::create_dir(&home).unwrap();
         let entry = home.join("system/AGENTS.md");
         let app = Shiomi::open("Sakura".into(), home.clone(), vec![]).unwrap();
-        let first = app.new_program(binding()).unwrap();
-        assert_eq!(first.briefing.trim(), "You are Sakura.");
+        let first = app.briefing().unwrap();
+        assert_eq!(first.trim(), "You are Sakura.");
         assert_eq!(read(&entry).unwrap(), format!("{COMMENT}\n\nYou are Sakura.\n"));
 
         let custom = "<!-- custom -->\n<!-- shiomi: edited -->\nHello";
         let text = format!("{COMMENT}\n{custom}");
         fs::write(&entry, &text).unwrap();
-        assert_eq!(app.new_program(binding()).unwrap().briefing, format!("\n{custom}"));
+        assert_eq!(app.briefing().unwrap(), format!("\n{custom}"));
         assert_eq!(read(&entry).unwrap(), text);
         fs::write(&entry, "").unwrap();
         let reopened = Shiomi::open("Other".into(), home.clone(), vec![]).unwrap();
-        assert_eq!(reopened.new_program(binding()).unwrap().briefing, "");
+        assert_eq!(reopened.briefing().unwrap(), "");
         assert_eq!(read(&entry).unwrap(), "");
-        assert_eq!(first.briefing.trim(), "You are Sakura.");
+        assert_eq!(first.trim(), "You are Sakura.");
         fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
-    fn tool_saves_preserve_order_and_new_programs_require_every_enabled_file() {
+    fn tool_saves_preserve_order_and_briefings_require_every_enabled_file() {
         let home = std::env::temp_dir().join(format!("shiomi-files-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let dir = home.join("system");
@@ -84,9 +81,9 @@ mod tests {
         fs::write(dir.join("Z.md"), COMMENT).unwrap();
         fs::write(dir.join("unused.md"), "unused").unwrap();
         let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
-        assert!(matches!(app.new_program(binding()), Err(e) if e.to_string().contains("A.md")));
+        assert!(matches!(app.briefing(), Err(e) if e.to_string().contains("A.md")));
         fs::write(dir.join("A.md"), "old").unwrap();
-        let old = app.new_program(binding()).unwrap();
+        let old = app.briefing().unwrap();
         app.set_settings(
             "ping",
             ToolSettings {
@@ -98,8 +95,8 @@ mod tests {
         fs::write(dir.join("A.md"), "new").unwrap();
         let reopened = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
         assert_eq!(reopened.settings("ping").policy, Policy::Allow);
-        assert_eq!(reopened.new_program(binding()).unwrap().briefing, format!("entry\n\n{COMMENT}\n\nnew"));
-        assert_eq!(old.briefing, format!("entry\n\n{COMMENT}\n\nold"));
+        assert_eq!(reopened.briefing().unwrap(), format!("entry\n\n{COMMENT}\n\nnew"));
+        assert_eq!(old, format!("entry\n\n{COMMENT}\n\nold"));
         for invalid in ["../settings.toml", "AGENTS.md", ""] {
             assert!(briefing(&home, "Test", &[invalid.into()]).is_err());
         }

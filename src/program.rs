@@ -8,7 +8,6 @@ pub mod launch;
 #[derive(Serialize)]
 pub struct Program {
     pub binding: Binding,
-    pub briefing: String,
     pub launches: Vec<Launch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PathBuf>,
@@ -22,10 +21,9 @@ pub struct Binding {
 }
 
 impl Program {
-    pub fn new(binding: Binding, briefing: String) -> Self {
+    pub fn new(binding: Binding) -> Self {
         Self {
             binding,
-            briefing,
             launches: Vec::new(),
             origin: None,
         }

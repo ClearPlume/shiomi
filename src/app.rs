@@ -1,6 +1,5 @@
 pub mod approval;
 use crate::error::{ConfigError, Error};
-use crate::program::{Binding, Program};
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -102,7 +101,9 @@ impl Shiomi {
             Some(path) => PathBuf::from(path),
             None => Self::default_home(&name)?,
         };
-        Self::open(name, home, tools)
+        let app = Self::open(name, home, tools)?;
+        crate::prompt::ensure_entry(app.home().unwrap(), app.name())?;
+        Ok(app)
     }
 
     fn default_home(name: &str) -> Result<PathBuf, Error> {
@@ -150,11 +151,9 @@ impl Shiomi {
         })
     }
 
-    pub fn new_program(&self, binding: Binding) -> Result<Program, Error> {
+    pub fn briefing(&self) -> Result<String, Error> {
         let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
-        let files = self.system_files();
-        let briefing = crate::prompt::briefing(home, self.name(), &files)?;
-        Ok(Program::new(binding, briefing))
+        crate::prompt::briefing(home, self.name(), &self.system_files())
     }
 
     pub(crate) fn running(&self) -> std::sync::RwLockReadGuard<'_, ()> {

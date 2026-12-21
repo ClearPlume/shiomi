@@ -27,7 +27,7 @@ pub fn ask<P: Protocol, V: Serves<P>, M: ModelFor<V>>(protocol: P, provider: V, 
     shiomi::load_env().unwrap();
     let app = shiomi::app::Shiomi::from_env(vec![]).unwrap();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
-    let program = craft.app().new_program(craft.binding()).unwrap();
+    let program = shiomi::program::Program::new(craft.binding());
     let pilot = Recorder::default();
     let launch = craft.fly(&program, question.into(), craft.app().environment().unwrap(), &pilot).unwrap();
     if let Some((Landing::Failed(reason), _)) = &launch.landing {

@@ -86,14 +86,11 @@ fn text(s: &str) -> Element {
 }
 
 pub(super) fn program() -> Program {
-    Program::new(
-        Binding {
-            provider: "v".into(),
-            model: "m".into(),
-            protocol: "p".into(),
-        },
-        "brief".into(),
-    )
+    Program::new(Binding {
+        provider: "v".into(),
+        model: "m".into(),
+        protocol: "p".into(),
+    })
 }
 
 pub(super) fn session(opened: Opened) -> (Session<Mock>, Receiver<(Value, String)>) {

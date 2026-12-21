@@ -70,7 +70,7 @@ where
     let app = shiomi::app::Shiomi::from_env(vec![RegisteredTool::new(GetTime)])?;
     let agent_name = app.name().to_owned();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
-    let program = craft.app().new_program(craft.binding())?;
+    let program = Program::new(craft.binding());
 
     let mut session = Session::open(Opened::Live(program), craft)?;
     if let Some(cwd) = cwd {

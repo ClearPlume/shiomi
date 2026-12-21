@@ -66,11 +66,16 @@ where
     M: ModelFor<V> + Send + Sync + 'static,
 {
     let home = test_app().home().unwrap().to_owned();
+    let dir = home.join("system");
     std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    let entry = dir.join("AGENTS.md");
+    std::fs::write(&entry, "最初").unwrap();
+    let app = test_app();
     let server = listener.try_clone().unwrap();
     let worker = thread::spawn(move || std::array::from_fn::<_, 6, _>(|_| reply(&server, sse)));
-    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, test_app());
-    let mut session = Session::open(Opened::Live(Program::new(craft.binding(), "规则".into())), craft).unwrap();
+    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, app.clone());
+    let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
 
     session.send("问题".into(), None).unwrap();
     let mut visible = String::new();
@@ -98,6 +103,7 @@ where
         ])
     );
     session.edit_text(0, 0, 1, "修订".into()).unwrap();
+    std::fs::write(&entry, "规则").unwrap();
     session.send("继续".into(), None).unwrap();
     while session.busy() {
         session.next_delta(true).unwrap();
@@ -125,7 +131,12 @@ where
     session.edit_text(0, 0, 1, "保留".into()).unwrap();
     assert_eq!(session.program().launches[0].environment, a);
     assert_eq!(session.environment(), &b);
+    app.set_system_files(vec!["extra.md".into()]).unwrap();
     send(&mut session, "重发", None);
+    assert!(matches!(&session.program().launches[1].landing, Some((Landing::Failed(e), _)) if e.contains("extra.md")));
+    std::fs::write(dir.join("extra.md"), "补充").unwrap();
+    send(&mut session, "重发", Some(1));
+    app.set_system_files(vec![]).unwrap();
     session.set_cwd(&a.home).unwrap();
     send(&mut session, "编辑", Some(1));
     let [initial, next, _, fourth, retry, edited] = worker.join().unwrap();
@@ -149,7 +160,19 @@ where
     assert_eq!(users(&fourth), [ca.as_str(), "问题", "继续", &cb, "第三轮", &ca, "第四轮"]);
     assert_eq!(users(&retry), [ca.as_str(), "问题", &cb, "重发"]);
     assert_eq!(users(&edited), [ca.as_str(), "问题", "编辑"]);
-    std::fs::remove_dir(home).unwrap();
+    let system = |body: &Value| {
+        body["system"]
+            .as_str()
+            .or_else(|| body["messages"][0]["content"].as_str())
+            .or_else(|| body["systemInstruction"]["parts"][0]["text"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(system(&initial), "最初");
+    assert_eq!(system(&retry), "规则\n\n补充");
+    assert_eq!(system(&edited), "规则");
+    assert!(json!(session.program()).get("briefing").is_none());
+    std::fs::remove_dir_all(home).unwrap();
     assert!(initial.to_string().contains("问题"));
     assert!(!next.to_string().contains("思考"));
     next

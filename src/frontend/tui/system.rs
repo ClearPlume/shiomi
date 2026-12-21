@@ -127,7 +127,7 @@ impl SystemPage {
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), area);
             return;
         }
-        let mut lines = vec![Line::from("  系统指令 · 按顺序加载 · 修改仅对新会话生效").bold()];
+        let mut lines = vec![Line::from("  系统指令 · 按顺序加载 · 修改从下一轮生效").bold()];
         if let Some(msg) = hint {
             lines.push(Line::from(msg).red());
         }

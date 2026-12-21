@@ -13,7 +13,7 @@ OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结
 
 TUI 已接入[批量审批](docs/design.md#批量审批)和[工具管理](docs/design.md#工具管理与状态栏)。作者已用 DeepSeek Flash 实测 `get_time` 按策略自动执行、手动拒绝并回传附言，见[TUI 操作与验证](docs/implementation.md#tui-操作与验证)。
 
-目前仅实现并注册了 `get_time`。已接入[实例配置与系统指令](docs/design.md#实例配置与系统指令)。`home` 默认是 `~/.shiomi/{AGENT_NAME}`，可由 `AGENT_HOME` 指定。实例从 `<home>/settings.toml` 读取设置。新建 Program 时先加载 `system/AGENTS.md`，再按 `[system].files` 的顺序拼接其余指令。入口缺失时自动创建，已有文件即使为空也保留。已有会话沿用原 briefing。
+目前仅实现并注册了 `get_time`。已接入[实例配置与系统指令](docs/design.md#实例配置与系统指令)。`home` 默认是 `~/.shiomi/{AGENT_NAME}`，可由 `AGENT_HOME` 指定。实例从 `<home>/settings.toml` 读取设置。每次 Launch 开始时，Craft 从 Shiomi 获取本轮系统指令，先加载 `system/AGENTS.md`，再按 `[system].files` 的顺序拼接其余指令。入口缺失时自动创建，已有文件即使为空也保留。同一轮的所有 Burn 共用这份指令。Program 不保存指令或引用，续聊、重试和编辑重发均重新加载。
 
 TUI `/system` 已支持查看、启用、禁用和排序，保存时保留工具设置。见[操作说明](docs/implementation.md#实例配置与系统指令验收)。
 

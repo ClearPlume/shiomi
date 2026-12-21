@@ -268,7 +268,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(results[..3].iter().all(|r| matches!(r.outcome, Outcome::Aborted)));
     assert!(matches!(results[3].outcome, Outcome::Unresolved));
 
-    fs::create_dir(home.join("system")).unwrap();
+    fs::write(home.join("system/AGENTS.md"), "本轮").unwrap();
     fs::write(home.join("system/test.md"), "test").unwrap();
     press(&mut tui, [Enter, Char('/'), Char('s'), Enter]);
     wait_for_batch(&mut tui);
@@ -278,7 +278,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(app.system_files().is_empty());
     assert!(tui.mode == Mode::Approve);
     fs::remove_file(home.join("system/test.md")).unwrap();
-    fs::remove_dir(home.join("system")).unwrap();
+    fs::write(home.join("system/AGENTS.md"), "下一轮").unwrap();
     let first = tui.selected;
     press(&mut tui, [Enter, BackTab, Char('1')]);
     assert_eq!(tui.selected, first);
@@ -318,11 +318,15 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(matches!(results[2].outcome, Outcome::Executed { grant: Grant::Asked, .. }));
     assert!(matches!(trajectory[1].results[2].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
     let request = worker.join().unwrap();
+    assert_eq!(request["system"], "本轮");
+    assert_eq!(app.briefing().unwrap(), "下一轮");
     let feedback = request["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(feedback["content"][1]["tool_use_id"], "b");
     assert!(feedback["content"][1]["content"].as_str().unwrap().contains("否"));
     press(&mut tui, [Char('/'), Enter, Char('e'), Esc, Esc, Up, Char(' ')]);
     assert!(screen(&mut tui).contains("结果"));
+    fs::remove_file(home.join("system/AGENTS.md")).unwrap();
+    fs::remove_dir(home.join("system")).unwrap();
     fs::remove_file(path).unwrap();
     fs::remove_dir(home).unwrap();
 }
@@ -361,7 +365,7 @@ fn partial_arguments_are_indexed_and_browsing_stays_put() {
 }
 
 #[test]
-fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
+fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     use shiomi::{
         app::{Policy, Shiomi},
         flight::Craft,
@@ -378,7 +382,8 @@ fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
     let settings = home.join("settings.toml");
     let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, DS, DeepSeek::Flash, Reasoning::Low, app.clone());
-    let initial = app.new_program(craft.binding()).unwrap();
+    let initial = shiomi::program::Program::new(craft.binding());
+    assert_eq!(app.briefing().unwrap().trim(), "You are Test.");
     let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap(), "Test".into());
     fs::write(dir.join("A.md"), "alpha").unwrap();
     fs::write(dir.join("B.md"), "beta").unwrap();
@@ -402,6 +407,7 @@ fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
     press(&mut tui, [Char('e'), Down, Char('e')]);
     tui.key(KeyEvent::new(Up, KeyModifiers::CONTROL));
     assert_eq!(app.system_files(), ["B.md", "A.md"]);
+    assert!(app.briefing().unwrap().ends_with("beta\n\nalpha"));
     assert!(screen(&mut tui).contains("›1B.md"));
     press(&mut tui, [Esc, Char('/'), Char('t'), Enter, Char('g'), Esc, Char('/'), Char('s')]);
     assert!(!screen(&mut tui).contains("/tools"));
@@ -414,10 +420,10 @@ fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
     press(&mut tui, [Esc, Esc]);
     assert_eq!(tui.textarea.lines(), ["草"]);
     assert!(tui.session.program().launches.is_empty());
-    assert_eq!(tui.session.program().briefing.trim(), "You are Test.");
+    assert!(app.briefing().unwrap().ends_with("alpha"));
     let reopened = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
     assert_eq!(reopened.settings("get_time").policy, Policy::Allow);
     assert_eq!(reopened.system_files(), ["A.md"]);
-    assert!(reopened.new_program(program().binding).unwrap().briefing.ends_with("alpha"));
+    assert!(reopened.briefing().unwrap().ends_with("alpha"));
     fs::remove_dir_all(home).unwrap();
 }

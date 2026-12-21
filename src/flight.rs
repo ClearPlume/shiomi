@@ -73,23 +73,33 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
             landing: None,
         };
 
-        run_launch(&self.app, launch, pilot, |turn| self.burn(program, turn, model_name, &url, &headers))
+        let briefing = match self.app.briefing() {
+            Ok(briefing) => briefing,
+            Err(error) => return launch.fail(error),
+        };
+        run_launch(&self.app, launch, pilot, |turn| self.burn(program, turn, &briefing, &url, &headers))
     }
 
     fn burn(
         &self,
         program: &Program,
         launch: &Launch,
-        model_name: &str,
+        briefing: &str,
         url: &str,
         headers: &[(&'static str, HeaderValue)],
     ) -> Result<Response<P>, Error> {
         log::trace!("{headers:?}");
 
-        let Program { briefing, launches, .. } = program;
+        let model_name = launch.model.as_str();
 
         let reasoning = V::reasoning(self.reasoning);
-        let request = P::request(model_name, reasoning, briefing, &self.app.specs(), launches.iter().chain(once(launch)));
+        let request = P::request(
+            model_name,
+            reasoning,
+            briefing,
+            &self.app.specs(),
+            program.launches.iter().chain(once(launch)),
+        );
 
         log::debug!("request sent: {} with {}", V::NAME, model_name);
 
