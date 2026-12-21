@@ -10,7 +10,7 @@
 
 OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-以下复跑步骤对应 `5b9014c` 的实现。默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。旧格式用 `disabled`、`ask`、`allow` 表达三态，缺失时默认 `ask`。下一步要拆分启用和策略，见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
+默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
 配置好 AGENT_NAME、PROMPT_PATH、PROMPT_FILES、DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
 
@@ -36,16 +36,17 @@ try {
 
 ### 2. 接通全局工具、Craft 循环和批量审批
 
-当前 [Shiomi](../src/app.rs) 管理工具和三态权限。[Batch::submit](../src/app/approval.rs) 会把 Always 写入全局配置。这是旧设计。保留全局设置先写同目录临时文件、替换成功才更新内存的路径，移除审批中的全局写入。
+[Shiomi](../src/app.rs) 管理工具集合、启用状态和全局策略。tool_names 包含禁用项，specs 仅返回启用项。全局设置先写同目录临时文件，替换成功才更新内存。[Session](../src/frontend/session.rs) 保存会话覆盖，[Batch](../src/app/approval.rs) 在等待审批时独立保存覆盖草稿和逐次决定。审批不会写入全局文件。
 
 [run_launch](../src/flight.rs) 在同一 Launch 内逐次请求。receive 处理一次响应，逐行检查中止，已阻塞的同步读取仍需等返回。resolve_batch 在工作线程准备调用，经 Pilot 和 Relay 送审，提交后依次执行，给每个调用配一个结果。有结果就继续请求，包括全部调用无效的情况。第 20 步结束后仍需继续时以 Length 暂停。Session 仅在 Landed 时提交一次。流中断或请求失败时保留此前完整的 Burn。
 
-#### 下一步实现顺序
+#### TUI 操作与验证
 
-1. 拆分全局启用状态与 Ask / Allow，给管理页提供全部已注册工具。现有 `specs()` 会过滤禁用项。核对旧 TOML、[示例配置](one-shot.toml)及 OneShot 测试，避免已有禁用项意外启用。
-2. 在 [Session](../src/frontend/session.rs) 加入会话覆盖。改造批次预览与提交，分开处理按调用的决定与按工具的策略草稿。替换旧的 Always 持久化测试。全自动批次直接通过，需要人工决定时区分 OneShot 和 TUI。后者持有草稿和回复端，取消或退出时唤醒 [Relay](../src/frontend/relay.rs) 中等待回复的工作线程。
-3. [Response](../src/flight/response.rs) 目前省略参数增量，[Craft](../src/flight.rs) 尚未报告执行进度。[TUI](../src/frontend/tui.rs) 的预览和历史只展示工具名。补齐参数、开始与完成事件，按响应内 index 组装，按调用 identity 配对结果。全批准备失败时也要显示原因，即使没有审批事件。
-4. 接入 [Approve](design.md#批量审批)、[工具管理与状态栏](design.md#工具管理与状态栏)。检查 [按键和轮询](../src/frontend/tui/event.rs) 更新后强制滚到底部、[底栏](../src/frontend/tui/render.rs) 在 busy 时只提示中止的问题。工具管理页继续轮询，审批请求不抢走当前页。
+使用上面的环境变量并运行 `cargo run --locked -- tui`。在输入行首键入 `/tools` 后按 Enter，用 e 切换启用、g 切换全局策略、s 切换会话策略。Esc 返回聊天。要试用审批，可让已启用的 get_time 在当前会话使用询问策略，然后要求模型调用它。
+
+[工具行与审批](../src/frontend/tui/tools.rs) 共用消息列表。生成时按 index 追加参数，准备完成后按 identity 更新状态。Select 和 Approve 中可用 Space 查看详情。用 1 或 2 决定本次，0 清除，n 编辑拒绝附言，p 修改会话策略草稿，Enter 提交整批。运行时 Ctrl+G 中止。详见[批量审批](design.md#批量审批)。
+
+[按键与回环测试](../src/frontend/tui/tests.rs) 通过内存终端、真实 Craft 和本地 Messages 响应验证管理页只读、审批中止、附言编辑、策略继承、后续自动执行和结果回传。尚未在真实服务商上手动验证 TUI 审批。若代理影响本地 HTTP 测试，可在测试进程中将 127.0.0.1 加入 NO_PROXY。
 
 #### 验收样例
 
@@ -81,7 +82,7 @@ try {
 
 ## 收尾验证
 
-在提交 `8b9c43a` 上，`cargo check --locked --all-targets` 通过，`cargo test --locked --all-targets` 共 65 项通过，20 项真实服务商测试默认忽略。验证分三层。
+本次接入 TUI 审批与工具管理后，`cargo check --locked --all-targets` 通过，`cargo test --locked --all-targets` 共 80 项通过，20 项真实服务商测试默认忽略。验证分三层。
 
 | 验证方式 | 覆盖内容 |
 | --- | --- |
@@ -111,7 +112,7 @@ ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  p
 
 ## 从流式预览到历史
 
-Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 依次传递 Delta、批量审批和结束事件。OneShot 等待事件并写入标准输出，TUI 在按键之间轮询。Ctrl+G 请求中止，实际停止时间取决于 Pilot 下一次检查，不能打断已经阻塞的同步读取。
+Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 传递流式增量、准备结果、批量审批、执行进度和结束事件。OneShot 等待事件并写入标准输出，TUI 在按键之间轮询。Ctrl+G 请求中止，实际停止时间取决于 Pilot 下一次检查，不能打断已经阻塞的同步读取。
 
 - 收到 Landed 时，Session 追加一次已落定的 Launch，包括 Aborted 和 Failed。TUI 从 Program 重建可选行，未完成的预览随之消失。
 - 最后一轮为 Failed 时，TUI 在 Agent 名下用红色 ✗ 显示错误。这一行不能作为模型正文编辑。直接发送会保留草稿，提示“上一轮请求失败，请先重试或编辑历史”。选中用户输入按 r 重试，或按 Enter 编辑。
@@ -132,7 +133,7 @@ Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 依�
 5  (2) ToolCallDelta('"a.txt"}')
 ~~~
 
-接收时把七个 Piece 按到达顺序追加进 Response.pieces。用于展示的增量另放入 pending；第二个 Chunk 的思考文字可以展示，签名只保存。即使一个 Chunk 没产生任何展示事件，流也没有因此结束。
+接收时把七个 Piece 按到达顺序追加进 Response.pieces。用于展示的增量另放入 pending。第二个 Chunk 的思考文字可以展示，签名只保存。第四和第五个 Chunk 都会产生带 index 的参数增量。即使一个 Chunk 没产生任何展示事件，流也没有因此结束。
 
 finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出：
 

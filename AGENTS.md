@@ -11,7 +11,7 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结果回传。全局工具与 TOML 权限、审批草稿和 Craft 多步循环已接入。默认 Ask，管道输入结束后若需人工决定则整批不执行并报错退出。参见[验证和复跑](docs/implementation.md#现在接到哪里)。
 
-**下一步实现 TUI 审批与工具管理。** 设计已定，代码仍是全局三态、Always 写 TOML，Session 遇到人工审批会报错。先读[全局资源与会话](docs/architecture.md#全局资源与会话)、[工具启用与执行策略](docs/design.md#工具启用与执行策略)、[批量审批](docs/design.md#批量审批)和[验收样例](docs/implementation.md#验收样例)。先分离启用、策略和调用决定，再接 TUI。其余内置工具、Chat Completions 和 Generate Content 工具协议留到后续。
+TUI 已接入 [批量审批](docs/design.md#批量审批)和 [工具管理](docs/design.md#工具管理与状态栏)，已用内存终端和本地 Messages 服务验证，见[验收样例](docs/implementation.md#验收样例)。后续工作包括讨论文件工具的访问范围、实现其余内置工具，以及接入 Chat Completions 和 Generate Content 工具协议。
 
 首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
 
