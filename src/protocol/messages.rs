@@ -26,7 +26,10 @@ pub struct Cursor {
 
 fn history<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> Vec<Value> {
     let mut messages = Vec::new();
-    for launch in launches {
+    for (launch, context) in super::with_context(launches) {
+        if let Some(content) = context {
+            messages.push(json!({"role":"user","content":content}));
+        }
         messages.push(json!({"role":"user","content":launch.directive}));
         for burn in &launch.trajectory {
             let mut blocks = vec![];

@@ -29,7 +29,7 @@ pub fn ask<P: Protocol, V: Serves<P>, M: ModelFor<V>>(protocol: P, provider: V, 
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let program = craft.app().new_program(craft.binding()).unwrap();
     let pilot = Recorder::default();
-    let launch = craft.fly(&program, question.into(), &pilot).unwrap();
+    let launch = craft.fly(&program, question.into(), craft.app().environment().unwrap(), &pilot).unwrap();
     if let Some((Landing::Failed(reason), _)) = &launch.landing {
         panic!("{reason}");
     }

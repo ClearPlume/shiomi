@@ -7,6 +7,7 @@ use crate::app::{
 use crate::error::Error;
 use crate::flight::response::{Delta, Response};
 use crate::program::content::Content;
+use crate::program::launch::Environment;
 use crate::program::launch::{Burn, Landing, Launch};
 use crate::program::{Binding, Program};
 use crate::protocol::stream::StreamBody;
@@ -56,7 +57,7 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
         }
     }
 
-    pub fn fly(&self, program: &Program, directive: String, pilot: &impl Pilot) -> Result<Launch, Error> {
+    pub fn fly(&self, program: &Program, directive: String, environment: Environment, pilot: &impl Pilot) -> Result<Launch, Error> {
         let _active = self.app.running();
         let model_name = self.model.name();
         let url = V::url(model_name);
@@ -64,6 +65,7 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
         let headers = V::headers(key);
 
         let launch = Launch {
+            environment,
             model: model_name.to_string(),
             directive,
             launched: Local::now(),

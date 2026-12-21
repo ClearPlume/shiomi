@@ -111,8 +111,17 @@ struct ChatMessage {
     content: String,
 }
 
+fn with_context<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator<Item = (&'a Launch, Option<String>)> {
+    let mut previous = None;
+    launches.into_iter().map(move |launch| {
+        let context = launch.environment.context_after(previous);
+        previous = Some(launch);
+        (launch, context)
+    })
+}
+
 fn messages<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator<Item = ChatMessage> {
-    launches.into_iter().flat_map(|launch| {
+    with_context(launches).flat_map(|(launch, context)| {
         let user = ChatMessage {
             role: Role::User,
             content: launch.directive.clone(),
@@ -131,7 +140,11 @@ fn messages<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator
                 content,
             })
         });
-        std::iter::once(user).chain(answers)
+        context
+            .into_iter()
+            .map(|content| ChatMessage { role: Role::User, content })
+            .chain(std::iter::once(user))
+            .chain(answers)
     })
 }
 

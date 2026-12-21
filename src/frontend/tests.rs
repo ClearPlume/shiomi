@@ -4,6 +4,7 @@ use chrono::Local;
 use serde_json::{Value, json};
 use shiomi::error::Error;
 use shiomi::flight::{Pilot, response::Delta};
+use shiomi::program::launch::Environment;
 use shiomi::program::{
     Binding, Program,
     content::{Content, Element},
@@ -15,15 +16,21 @@ use shiomi::tool::{Grant, Outcome, ToolCall, ToolResult};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-pub(super) struct Mock(Sender<(Value, String)>);
+pub(super) struct Mock(Sender<(Value, String)>, shiomi::app::Shiomi);
+
+pub(super) fn test_app() -> shiomi::app::Shiomi {
+    let home = std::env::temp_dir().join(format!("shiomi-mock-{}", std::process::id()));
+    shiomi::app::Shiomi::open("Test".into(), home, vec![]).unwrap()
+}
 
 impl Fly for Mock {
     fn app(&self) -> shiomi::app::Shiomi {
-        Default::default()
+        self.1.clone()
     }
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
+    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error> {
         self.0.send((json!(program.launches), directive.clone())).unwrap();
         let mut launch = launch(&directive);
+        launch.environment = environment;
         match directive.as_str() {
             "ground" => return Err(Error::Protocol("grounded".into())),
             "fail" | "abort" => {
@@ -56,6 +63,7 @@ impl Fly for Mock {
 
 fn launch(directive: &str) -> Launch {
     Launch {
+        environment: test_app().environment().unwrap(),
         model: "requested".into(),
         directive: directive.into(),
         launched: Local::now(),
@@ -90,7 +98,7 @@ pub(super) fn program() -> Program {
 
 pub(super) fn session(opened: Opened) -> (Session<Mock>, Receiver<(Value, String)>) {
     let (tx, rx) = mpsc::channel();
-    (Session::open(opened, Mock(tx)), rx)
+    (Session::open(opened, Mock(tx, test_app())).unwrap(), rx)
 }
 
 fn finish(s: &mut Session<Mock>) {
@@ -313,9 +321,9 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
     struct Waiting(Sender<()>);
     impl Fly for Waiting {
         fn app(&self) -> Shiomi {
-            Shiomi::default()
+            test_app()
         }
-        fn fly<T: Pilot>(&self, _: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
+        fn fly<T: Pilot>(&self, _: &Program, directive: String, _environment: Environment, pilot: &T) -> Result<Launch, Error> {
             let item = Review {
                 call: ToolCall {
                     identity: "a".into(),
@@ -334,11 +342,39 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
         }
     }
     let (tx, rx) = mpsc::channel();
-    let mut session = Session::open(Opened::Live(program()), Waiting(tx));
+    let mut session = Session::open(Opened::Live(program()), Waiting(tx)).unwrap();
     session.interactive = true;
     session.send("test".into(), None).unwrap();
     session.next_delta(true).unwrap();
     assert!(session.batch().is_some());
     drop(session);
     rx.recv_timeout(Duration::from_secs(3)).unwrap();
+}
+
+#[test]
+fn cwd_is_session_local_and_retry_takes_a_fresh_snapshot() {
+    let app = test_app();
+    let (tx, _rx) = mpsc::channel();
+    let mut first = Session::open(Opened::Live(program()), Mock(tx.clone(), app.clone())).unwrap();
+    let second = Session::open(Opened::Live(program()), Mock(tx, app.clone())).unwrap();
+    let original = std::env::current_dir().unwrap();
+    let home = app.home().unwrap();
+    assert!(first.set_cwd(&home.join("missing")).is_err());
+    assert_eq!(first.environment(), second.environment());
+    first.send("原文".into(), None).unwrap();
+    while first.busy() {
+        first.next_delta(true).unwrap();
+    }
+    assert_eq!(first.program().launches[0].environment.cwd, home);
+    first.set_cwd(&std::env::temp_dir()).unwrap();
+    first.send("原文".into(), Some(0)).unwrap();
+    assert!(first.set_cwd(&original).is_err());
+    while first.busy() {
+        first.next_delta(true).unwrap();
+    }
+    assert_eq!(first.program().launches.len(), 1);
+    assert_eq!(first.program().launches[0].environment.cwd, std::env::temp_dir());
+    assert_eq!(first.environment().home, home);
+    assert_eq!(second.environment().cwd, home);
+    assert_eq!(std::env::current_dir().unwrap(), original);
 }

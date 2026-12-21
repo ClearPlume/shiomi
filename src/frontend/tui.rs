@@ -63,6 +63,7 @@ pub struct Tui<F> {
     running: bool,
     command: Option<String>,
     command_index: usize,
+    show_environment: bool,
     tool_index: usize,
     progress: Option<(usize, usize)>,
 }
@@ -125,6 +126,7 @@ impl<F: Fly> Tui<F> {
             running: true,
             command: None,
             command_index: 0,
+            show_environment: false,
             tool_index: 0,
             progress: None,
         };
@@ -336,6 +338,17 @@ impl<F: Fly> Tui<F> {
             Kind::Text | Kind::Failure => self.agent_name.as_str().magenta(),
         };
         let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
+
+        if self.show_environment && message.kind == Kind::User {
+            let launches = &self.session.program().launches;
+            let (environment, prior) = match message.target {
+                Some(Target::Directive(turn)) => (&launches[turn].environment, &launches[..turn]),
+                _ => (self.session.environment(), launches.as_slice()),
+            };
+            if let Some(context) = environment.context_after(prior.last()) {
+                lines.extend(context.lines().map(|line| Line::from(format!("  {line}")).dark_gray()));
+            }
+        }
 
         // 对话头
         lines.push(Line::from(vec![

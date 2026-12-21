@@ -142,6 +142,14 @@ impl Shiomi {
         })))
     }
 
+    pub fn environment(&self) -> Result<crate::program::launch::Environment, Error> {
+        let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
+        Ok(crate::program::launch::Environment {
+            home: home.to_owned(),
+            cwd: home.to_owned(),
+        })
+    }
+
     pub fn new_program(&self, binding: Binding) -> Result<Program, Error> {
         let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
         let files = self.system_files();

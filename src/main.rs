@@ -8,6 +8,7 @@ use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot};
 use shiomi::model::DeepSeek;
 use shiomi::program::Program;
+use shiomi::program::launch::Environment;
 use shiomi::program::launch::Launch;
 use shiomi::protocol::messages::Messages;
 use shiomi::protocol::{Protocol, Serves};
@@ -29,6 +30,10 @@ struct Cli {
     #[arg(value_enum)]
     shell: Shell,
 
+    /// Session working directory (defaults to the agent home).
+    #[arg(long)]
+    cwd: Option<std::path::PathBuf>,
+
     #[arg(value_enum, default_value_t = Reasoning::Low)]
     reasoning: Reasoning,
 }
@@ -46,10 +51,17 @@ fn run() -> Result<(), Error> {
     let cli = Cli::parse();
     let reasoning = cli.reasoning;
 
-    launch(cli.shell, Messages, DS, DeepSeek::Flash, reasoning)
+    launch(cli.shell, Messages, DS, DeepSeek::Flash, reasoning, cli.cwd)
 }
 
-fn launch<Pv, M, P>(shell: Shell, protocol: P, provider: Pv, model: M, reasoning: Reasoning) -> Result<(), Error>
+fn launch<Pv, M, P>(
+    shell: Shell,
+    protocol: P,
+    provider: Pv,
+    model: M,
+    reasoning: Reasoning,
+    cwd: Option<std::path::PathBuf>,
+) -> Result<(), Error>
 where
     Pv: Serves<P> + Send + Sync + 'static,
     M: ModelFor<Pv> + Send + Sync + 'static,
@@ -60,7 +72,10 @@ where
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let program = craft.app().new_program(craft.binding())?;
 
-    let session = Session::open(Opened::Live(program), craft);
+    let mut session = Session::open(Opened::Live(program), craft)?;
+    if let Some(cwd) = cwd {
+        session.set_cwd(&cwd)?;
+    }
     match shell {
         Shell::OneShot => OneShot::new(session).run(),
         Shell::Tui => Tui::new(session, agent_name).run(),
@@ -76,7 +91,7 @@ where
     fn app(&self) -> shiomi::app::Shiomi {
         self.app().clone()
     }
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
-        self.fly(program, directive, pilot)
+    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error> {
+        self.fly(program, directive, environment, pilot)
     }
 }

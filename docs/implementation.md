@@ -76,7 +76,7 @@ try {
 
 [CLI](../src/main.rs) 和[服务商测试](../tests/common/mod.rs) 都通过 [Shiomi::from_env](../src/app.rs) 打开实例，`new_program` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。文件内容在每次创建 Program 时重新读取，文件间用两个换行符分隔，不添加标题。
 
-[OneShot 回环测试](../src/frontend/tests/http.rs) 使用临时工作区并检查工具回传前后的系统指令。下表涉及 `cwd` 的操作留待后续实现。
+[OneShot 回环测试](../src/frontend/tests/http.rs) 使用临时工作区并检查工具回传前后的系统指令。
 
 在行首输入 `/system` 后按 Enter，或输入 `/` 后用 ↑↓ 选择，再按 Tab 打开[系统指令管理](../src/frontend/tui/system.rs)。每次打开或按 r 时扫描 `system/` 顶层的普通文件。固定入口后依次列出已启用文件和按名称排序的未启用文件。
 
@@ -94,9 +94,11 @@ try {
 | 交替保存 `/system` 和 `/tools` 的设置并重启 | 两部分设置都保留。若移走已启用的附加文件，新建会话时报出缺失文件 |
 | 同一实例另选 cwd，修改指令内容和顺序，再重试旧会话并打开新会话 | 两个会话共享 home，cwd 默认等于 home。新会话从 `<home>/system/` 加载最新内容，旧会话仍发送原 briefing |
 
-### 环境快照与工具行验收（待实现）
+### 环境快照与工具行验收
 
-目前 [Launch](../src/program/launch.rs) 还没有环境字段。[Craft::fly](../src/flight.rs) 创建 Launch，`burn` 每次把历史和当前轮一起交给协议。前者适合采集一次快照，后者应复用它。按[环境设计](design.md#环境快照与会话工作区)扩展[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。
+[Session](../src/frontend/session.rs) 保存当前的 `home` 和 `cwd`。运行 `cargo run --locked -- tui --cwd .` 可选用启动目录。OneShot 同样支持 `--cwd`，指定的目录必须存在。省略该选项时使用实例 home。切换目录不修改进程工作目录。
+
+发送时先复制会话环境，[Craft::fly](../src/flight.rs) 将其存入 [Launch](../src/program/launch.rs)。[协议](../src/protocol.rs) 每次请求按保留的历史和当前轮重算环境变化点。TUI 进入选择模式后按 e 显示或隐藏环境块，展开的内容不进入用户输入。见[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。下表最后一项工具行间距留待下一阶段。
 
 | 场景 | 验收点 |
 |---|---|

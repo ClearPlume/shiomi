@@ -5,12 +5,14 @@ use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
 use shiomi::program::Program;
 use shiomi::program::content::Content;
+use shiomi::program::launch::Environment;
 use shiomi::program::launch::{Landing, Launch};
 use shiomi::store::{Mismatch, Opened};
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::TryRecvError};
 
 pub struct Session<F> {
+    environment: Environment,
     program: Arc<Program>,
     read_only: Option<Mismatch>,
     fly: Arc<F>,
@@ -22,17 +24,18 @@ pub struct Session<F> {
 
 pub trait Fly: Send + Sync + 'static {
     fn app(&self) -> Shiomi;
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error>;
+    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error>;
 }
 
 impl<F: Fly> Session<F> {
-    pub fn open(opened: Opened, fly: F) -> Self {
+    pub fn open(opened: Opened, fly: F) -> Result<Self, Error> {
         let (program, read_only) = match opened {
             Opened::Live(program) => (program, None),
             Opened::ReadOnly(program, mismatch) => (program, Some(mismatch)),
         };
 
-        Self {
+        Ok(Self {
+            environment: fly.app().environment()?,
             program: Arc::new(program),
             read_only,
             fly: Arc::new(fly),
@@ -40,7 +43,21 @@ impl<F: Fly> Session<F> {
             overrides: BTreeMap::new(),
             approval: None,
             interactive: false,
+        })
+    }
+
+    pub fn environment(&self) -> &Environment {
+        &self.environment
+    }
+
+    pub fn set_cwd(&mut self, path: &std::path::Path) -> Result<(), Error> {
+        self.editable()?;
+        let cwd = std::path::absolute(path)?;
+        if !cwd.is_dir() {
+            return Err(Error::Session(format!("工作目录不存在或不可访问: {}", cwd.display())));
         }
+        self.environment.cwd = cwd;
+        Ok(())
     }
 
     pub fn program(&self) -> &Program {
@@ -110,9 +127,10 @@ impl<F: Fly> Session<F> {
         }
         let (relay, flight) = Relay::channel();
         let fly = self.fly.clone();
+        let environment = self.environment.clone();
         let program = self.program.clone();
         std::thread::spawn(move || {
-            let result = fly.fly(&program, directive, &relay);
+            let result = fly.fly(&program, directive, environment, &relay);
             // Release the history before the terminal event authorizes a commit.
             drop(program);
             relay.finish(result);

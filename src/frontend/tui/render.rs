@@ -171,10 +171,10 @@ impl<F: Fly> Tui<F> {
             Mode::Note(_) => "Enter 保存附言 · Esc 取消 · Shift+Enter 换行 · Ctrl+G 中止",
             Mode::Insert if self.command.is_some() => "↑↓ 选择 · Enter/Tab 打开 · Esc 取消",
             Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools · /system",
-            Mode::Select if self.session.busy() => "Ctrl+G 中止 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
-            _ if self.session.read_only() => "Read only · Esc: select · Space: expand · q: quit",
+            Mode::Select if self.session.busy() => "Ctrl+G 中止 · e 环境 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
+            _ if self.session.read_only() => "Read only · Esc: select · e: environment · Space: expand · q: quit",
             Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · /tools · /system",
-            Mode::Select => "i 输入 · Enter 编辑 · r 重试 · Space 展开 · ↑↓ 选择 · Ctrl+↑↓ 滚动 · q 退出",
+            Mode::Select => "i 输入 · Enter 编辑 · r 重试 · e 环境 · Space 展开 · ↑↓ 选择 · Ctrl+↑↓ 滚动 · q 退出",
             Mode::Edit(..) => "Esc: [Cancel] · Enter: save · Shift-Enter: newline",
         };
 

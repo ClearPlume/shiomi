@@ -186,6 +186,10 @@ impl<F: Fly> Tui<F> {
         } else {
             match key_event.code {
                 KeyCode::Char('q') => self.running = false,
+                KeyCode::Char('e') => {
+                    self.show_environment = !self.show_environment;
+                    self.reveal();
+                }
                 KeyCode::Char('i') => {
                     self.mode = Mode::Insert;
                     self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);

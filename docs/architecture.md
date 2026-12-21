@@ -37,7 +37,7 @@ Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例
 
 创建会话时，Shiomi 按[系统指令的加载规则](design.md#实例配置与系统指令)先读 `<home>/system/AGENTS.md`，再读取已启用的文件，拼成 briefing 存入 Program。拼接在首次请求前完成，无需模型发起工具调用。之后协议始终使用该 Program 的 briefing。文件内容和加载顺序的变化从新会话起生效。
 
-## 环境信息如何进入请求（待实现）
+## 环境信息如何进入请求
 
 实例持有长期工作区 home，会话持有默认指向 home 的 cwd。工具实例全局共享，因此文件工具解析相对路径时应使用本轮的 cwd，避免另一个会话的项目目录影响本次调用。
 
@@ -55,7 +55,7 @@ Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例
 4. Craft 再次构造请求。此时同一个 Launch 里已经有调用和结果，模型据此回答“端口是 8080”。这次响应形成第二个 Burn。
 5. 本轮结束，Session 将完成的 Launch 纳入 Program。用户看见两次模型响应，历史里只有一次用户发起的轮次。
 
-因此 Program 保存 briefing、binding 和各轮 Launch；目标设计中 Launch 保存环境快照、directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
+因此 Program 保存 briefing、binding 和各轮 Launch；Launch 保存环境快照、directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
 
 ## 工具定义与运行时调用
 

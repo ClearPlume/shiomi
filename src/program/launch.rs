@@ -4,9 +4,33 @@ use crate::protocol::StopReason;
 use crate::tool::{ToolCall, ToolResult};
 use chrono::{DateTime, Local};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Environment {
+    pub home: PathBuf,
+    pub cwd: PathBuf,
+}
+
+impl Environment {
+    pub fn context_after(&self, previous: Option<&Launch>) -> Option<String> {
+        if previous.is_some_and(|turn| turn.environment == *self) {
+            return None;
+        }
+        fn escape(path: &Path) -> String {
+            path.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        }
+        Some(format!(
+            "<environment_context>\n  <home>{}</home>\n  <cwd>{}</cwd>\n</environment_context>",
+            escape(&self.home),
+            escape(&self.cwd)
+        ))
+    }
+}
 
 #[derive(Serialize)]
 pub struct Launch {
+    pub environment: Environment,
     pub model: String,
     pub directive: String,
     pub launched: DateTime<Local>,
@@ -52,4 +76,16 @@ impl Launch {
             })
         })
     }
+}
+
+#[test]
+fn context_contains_only_escaped_home_and_cwd() {
+    let env = Environment {
+        home: "/A&B".into(),
+        cwd: "/<project>".into(),
+    };
+    assert_eq!(
+        env.context_after(None).unwrap(),
+        "<environment_context>\n  <home>/A&amp;B</home>\n  <cwd>/&lt;project&gt;</cwd>\n</environment_context>"
+    );
 }

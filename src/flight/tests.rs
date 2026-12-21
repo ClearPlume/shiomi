@@ -80,6 +80,10 @@ impl Pilot for Recorder {
 
 fn launch() -> Launch {
     Launch {
+        environment: Environment {
+            home: std::env::temp_dir(),
+            cwd: std::env::temp_dir(),
+        },
         model: "requested".into(),
         directive: "检查文件".into(),
         launched: Local::now(),
@@ -350,7 +354,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}
     let mut turn = launch();
     turn.trajectory.push(burn);
     let wire = json!(Messages::request("model", json!({}), "", &[], [&turn]));
-    let messages = &wire["messages"];
+    let messages = &wire["messages"].as_array().unwrap()[1..];
     for i in 0..2 {
         assert_eq!(messages[1]["content"][i]["id"], messages[2]["content"][i]["tool_use_id"]);
         assert_eq!(messages[1]["content"][i]["input"], json!({}));

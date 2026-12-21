@@ -29,10 +29,18 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     }
     settle(&mut tui);
     terminal.draw(|f| tui.render(f)).unwrap();
-    let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-    assert!(screen.contains("思") && screen.contains("答"), "{screen}");
+    let initial_view = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(initial_view.contains("思") && initial_view.contains("答"), "{initial_view}");
     assert_eq!(tui.messages.len(), 3);
     assert_eq!(tui.messages[2].content, "答案");
+    assert!(!initial_view.contains("<environment_context>"));
+    press(&mut tui, [Esc, Home, Char('e')]);
+    let view = screen(&mut tui);
+    assert!(view.contains("<environment_context>") && view.contains("<cwd>"), "{view}");
+    assert_eq!(tui.messages.len(), 3);
+    press(&mut tui, [Enter]);
+    assert!(matches!(&tui.mode, Mode::Edit(editor) if editor.lines() == ["问"]));
+    press(&mut tui, [Esc, Char('e'), Char('i')]);
     for code in [Esc, Up, Enter] {
         tui.key(key(code));
     }
@@ -95,6 +103,7 @@ fn failed_request_shows_agent_without_creating_an_answer() {
     use shiomi::program::launch::Launch;
     let mut history = program();
     history.launches.push(Launch {
+        environment: crate::frontend::tests::test_app().environment().unwrap(),
         model: "m".into(),
         directive: "你是谁？".into(),
         launched: Local::now(),
@@ -223,7 +232,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     let path = home.join("settings.toml");
     let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
-    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft), "test".into());
+    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap(), "test".into());
     press(&mut tui, "/tools".chars().map(Char));
     assert!(screen(&mut tui).contains("/tools"));
     fs::create_dir(&path).unwrap();
@@ -370,7 +379,7 @@ fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
     let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, DS, DeepSeek::Flash, Reasoning::Low, app.clone());
     let initial = app.new_program(craft.binding()).unwrap();
-    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft), "Test".into());
+    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap(), "Test".into());
     fs::write(dir.join("A.md"), "alpha").unwrap();
     fs::write(dir.join("B.md"), "beta").unwrap();
     press(&mut tui, [Char('草'), Home, Char('/')]);

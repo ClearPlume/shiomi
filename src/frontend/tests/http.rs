@@ -65,10 +65,12 @@ where
     V: Serves<P> + Send + Sync + 'static,
     M: ModelFor<V> + Send + Sync + 'static,
 {
+    let home = test_app().home().unwrap().to_owned();
+    std::fs::create_dir(&home).unwrap();
     let server = listener.try_clone().unwrap();
-    let worker = thread::spawn(move || [reply(&server, sse), reply(&server, sse)]);
-    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, Default::default());
-    let mut session = Session::open(Opened::Live(Program::new(craft.binding(), "规则".into())), craft);
+    let worker = thread::spawn(move || std::array::from_fn::<_, 6, _>(|_| reply(&server, sse)));
+    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, test_app());
+    let mut session = Session::open(Opened::Live(Program::new(craft.binding(), "规则".into())), craft).unwrap();
 
     session.send("问题".into(), None).unwrap();
     let mut visible = String::new();
@@ -101,7 +103,53 @@ where
         session.next_delta(true).unwrap();
     }
     assert!(matches!(session.program().launches[1].landing, Some((Landing::Stop, _))));
-    let [initial, next] = worker.join().unwrap();
+    let a = session.environment().clone();
+    let project = std::env::temp_dir();
+    session.set_cwd(&project).unwrap();
+    let b = session.environment().clone();
+    assert_ne!(a, b);
+    assert_eq!(a.cwd, a.home);
+    assert_eq!(a.home, b.home);
+    let send = |s: &mut Session<_>, text: &str, replace| {
+        s.send(text.into(), replace).unwrap();
+        while s.busy() {
+            s.next_delta(true).unwrap();
+        }
+    };
+    send(&mut session, "第三轮", None);
+    session.set_cwd(&a.home).unwrap();
+    send(&mut session, "第四轮", None);
+    let turns = &session.program().launches;
+    assert_eq!(turns.iter().map(|l| &l.environment).collect::<Vec<_>>(), [&a, &a, &b, &a]);
+    session.set_cwd(&project).unwrap();
+    session.edit_text(0, 0, 1, "保留".into()).unwrap();
+    assert_eq!(session.program().launches[0].environment, a);
+    assert_eq!(session.environment(), &b);
+    send(&mut session, "重发", None);
+    session.set_cwd(&a.home).unwrap();
+    send(&mut session, "编辑", Some(1));
+    let [initial, next, _, fourth, retry, edited] = worker.join().unwrap();
+    let users = |body: &Value| {
+        body["messages"]
+            .as_array()
+            .or_else(|| body["contents"].as_array())
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(|m| {
+                m["content"]
+                    .as_str()
+                    .unwrap_or_else(|| m["parts"][0]["text"].as_str().unwrap())
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let ca = a.context_after(None).unwrap();
+    let cb = b.context_after(None).unwrap();
+    assert_eq!(users(&fourth), [ca.as_str(), "问题", "继续", &cb, "第三轮", &ca, "第四轮"]);
+    assert_eq!(users(&retry), [ca.as_str(), "问题", &cb, "重发"]);
+    assert_eq!(users(&edited), [ca.as_str(), "问题", "编辑"]);
+    std::fs::remove_dir(home).unwrap();
     assert!(initial.to_string().contains("问题"));
     assert!(!next.to_string().contains("思考"));
     next
@@ -128,7 +176,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 
 "#,
     );
-    let history = json!([{"role":"user","content":"问题"},{"role":"assistant","content":"修订"},{"role":"user","content":"继续"}]);
+    let context = test_app().environment().unwrap().context_after(None).unwrap();
+    let history = json!([{"role":"user","content":context},{"role":"user","content":"问题"},{"role":"assistant","content":"修订"},{"role":"user","content":"继续"}]);
     assert_eq!(messages["system"], "规则");
     assert_eq!(messages["model"], "deepseek-v4-flash");
     assert_eq!(messages["messages"], history);
@@ -169,6 +218,7 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     assert_eq!(
         google["contents"],
         json!([
+            {"role":"user","parts":[{"text":context}]},
             {"role":"user","parts":[{"text":"问题"}]},
             {"role":"model","parts":[{"text":"修订"}]},
             {"role":"user","parts":[{"text":"继续"}]}
@@ -185,12 +235,15 @@ fn one_shot_messages_with_piped_input() {
     const PORT: &str = "SHIOMI_TEST_LOOPBACK_PORT";
     if let Ok(port) = std::env::var(PORT) {
         ENDPOINT.set(SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))).unwrap();
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--cwd", "."]).unwrap();
         let result = crate::launch(
             crate::Shell::OneShot,
             Messages,
             LocalProvider(DS),
             LocalModel(DeepSeek::Flash),
             Reasoning::Low,
+            cli.cwd,
         );
         if let Err(error) = result {
             eprintln!("Error: {error}");
@@ -242,6 +295,11 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         }
         let (first, second) = server.join().unwrap();
         assert_eq!(first["system"].as_str().unwrap().trim(), "You are Sakura.");
+        let expected = Environment {
+            home: home.clone(),
+            cwd: std::env::current_dir().unwrap(),
+        };
+        assert_eq!(first["messages"][0]["content"], expected.context_after(None).unwrap());
         if policy == "disabled" {
             assert!(first.get("tools").is_none());
         } else {
@@ -252,7 +310,11 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         assert!(String::from_utf8_lossy(&output.stdout).contains("[get_time]\ndone"));
         assert_eq!(next["system"], first["system"]);
         let history = next["messages"].as_array().unwrap();
-        assert_eq!(history.len(), 3);
+        assert_eq!(history.len(), 4);
+        assert_eq!(history[0], first["messages"][0]);
+        assert_eq!(history[0]["role"], "user");
+        assert!(history[0]["content"].as_str().unwrap().contains("<environment_context>"));
+        let history = &history[1..];
         assert_eq!(history[0]["content"], "time?");
         assert_eq!(history[1]["content"][0]["signature"], "proof");
         assert_eq!(
