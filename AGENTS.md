@@ -11,7 +11,7 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结果回传。全局工具与 TOML 权限、审批草稿和 Craft 多步循环已接入。默认 Ask，管道输入结束后若需人工决定则整批不执行并报错退出。参见[验证和复跑](docs/implementation.md#现在接到哪里)。
 
-**下一步接 TUI 审批与工具管理。** 目前 Session 自动提交策略可决定的整批，尚无交互审批、进度展示和 `/tools`。接续时阅读[全局资源与会话](docs/architecture.md#全局资源与会话)、[执行规则](docs/design.md#工具调用的处理规则)和[验收样例](docs/implementation.md#验收样例)。之后再接其余内置工具、Chat Completions 和 Generate Content 工具协议。
+**下一步实现 TUI 审批与工具管理。** 设计已定，代码仍是全局三态、Always 写 TOML，Session 遇到人工审批会报错。先读[全局资源与会话](docs/architecture.md#全局资源与会话)、[工具启用与执行策略](docs/design.md#工具启用与执行策略)、[批量审批](docs/design.md#批量审批)和[验收样例](docs/implementation.md#验收样例)。先分离启用、策略和调用决定，再接 TUI。其余内置工具、Chat Completions 和 Generate Content 工具协议留到后续。
 
 首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
 
@@ -23,7 +23,7 @@ OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结
 - 沿用航天命名。`Craft` 控制执行，`Program` 保存历史，`Pilot` 提供交互和决策。一次用户输入发起一个 `Launch`，可包含多个 `Burn`。每个 `Burn` 保存一次模型响应及其后的工具结果，可包含多个调用。
 - `Chunk` 是一次协议更新，`Piece` 是输出碎片，`Delta` 是前端可见增量，`Element` 是进入历史的完整元素，`Echo` 是附属于具体元素的协议往返数据。区分响应内组装位置 `index`、本地调用与结果的关联身份 `identity` 和协议调用标识 `id`。
 - 仅当最后一轮为 `Landing::Failed` 时，因结束状态拦截直接发送，保留草稿并允许重试或编辑。`Aborted`、`Length`、`ContentFilter` 和 `Stop` 均允许续聊。
-- Shiomi 全局共享一份工具集合。权限为 Disabled / Ask / Allow，默认 Ask。运行中禁止手动修改设置。提交 Always 时先将变更写入全局 TOML，失败保留审批草稿，不执行。
+- Shiomi 全局共享工具集合。启用状态仅全局可设，默认启用。全局策略 Ask / Allow，默认 Ask。会话按工具可选覆盖策略，缺省继承。`/tools` 展示启用、全局策略、会话策略，运行中只读。全局修改先写 TOML 再更新内存。审批中分开修改本次决定和会话策略草稿，统一提交，不写全局配置。
 - 同一 Burn 先准备全部调用，整批审批并统一提交，再按输出顺序串行执行。每个调用恰有一个配对结果。提交前中止丢弃草稿，提交后中止保留授权和拒绝，等当前工具返回，取消尚未执行的获准调用。
 - `Length` 和 `ContentFilter` 下仍处理调用。每轮最多 20 个 Burn，准备发起第 21 次请求时才暂停。
 - 编辑用户输入时保留此前各轮，丢弃本轮旧轨迹和后续各轮，用修改后的输入重新发起。
