@@ -13,7 +13,9 @@ OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结
 
 TUI 已接入[批量审批](docs/design.md#批量审批)和[工具管理](docs/design.md#工具管理与状态栏)。作者已用 DeepSeek Flash 实测 `get_time` 按策略自动执行、手动拒绝并回传附言，见[TUI 操作与验证](docs/implementation.md#tui-操作与验证)。
 
-目前仅实现并注册了 `get_time`。下一步先讨论文件访问范围、写入覆盖和删除边界，再用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory`。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
+目前仅实现并注册了 `get_time`。[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)已确定基本设计，尚未实现。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供，默认隐藏、可查看、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
+
+接下来用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory`，并按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整 TUI。文件工具的具体边界见[实现笔记](docs/implementation.md#3-接入内置工具和协议)。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
 
 作者在本机整理了协议资料快照，位于 `%USERPROFILE%\Documents\证道拾遗\协议参考\2026-10-04`，不在仓库内。到具体协议实现时再按协议和主题查阅，注意区分快照日期与当前协议版本。
 
