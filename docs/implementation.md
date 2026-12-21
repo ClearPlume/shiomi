@@ -46,7 +46,9 @@ try {
 
 [工具行与审批](../src/frontend/tui/tools.rs) 共用消息列表。生成时按 index 追加参数，准备完成后按 identity 更新状态。Select 和 Approve 中可用 Space 查看详情。用 1 或 2 决定本次，0 清除，n 编辑拒绝附言，p 修改会话策略草稿，Enter 提交整批。运行时 Ctrl+G 中止。详见[批量审批](design.md#批量审批)。
 
-[按键与回环测试](../src/frontend/tui/tests.rs) 通过内存终端、真实 Craft 和本地 Messages 响应验证管理页只读、审批中止、附言编辑、策略继承、后续自动执行和结果回传。尚未在真实服务商上手动验证 TUI 审批。若代理影响本地 HTTP 测试，可在测试进程中将 127.0.0.1 加入 NO_PROXY。
+作者已在 TUI 中用 DeepSeek Flash 和 Messages 手动验证两次 `get_time` 调用。第一次按策略自动执行，模型用工具返回的本地时间作答。第二次会话策略为询问，作者拒绝调用并编辑附言。提交后，模型在回答中复述了 `Denied by user` 和附言，并明确说明没有取得新的时间戳。
+
+[按键与回环测试](../src/frontend/tui/tests.rs) 通过内存终端、真实 Craft 和本地 Messages 响应验证管理页只读、审批中止、附言编辑、策略继承、后续自动执行和结果回传。若代理影响本地 HTTP 测试，可在测试进程中将 127.0.0.1 加入 NO_PROXY。
 
 #### 验收样例
 

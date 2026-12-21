@@ -11,9 +11,9 @@ shiomi 是作者自用的 Rust LLM 客户端。长期目标是在保留纯文本
 
 OneShot 已用 DeepSeek Flash、Messages 和 `get_time` 完成真实调用与结果回传。全局工具与 TOML 权限、审批草稿和 Craft 多步循环已接入。默认 Ask，管道输入结束后若需人工决定则整批不执行并报错退出。参见[验证和复跑](docs/implementation.md#现在接到哪里)。
 
-TUI 已接入 [批量审批](docs/design.md#批量审批)和 [工具管理](docs/design.md#工具管理与状态栏)，已用内存终端和本地 Messages 服务验证，见[验收样例](docs/implementation.md#验收样例)。后续工作包括讨论文件工具的访问范围、实现其余内置工具，以及接入 Chat Completions 和 Generate Content 工具协议。
+TUI 已接入[批量审批](docs/design.md#批量审批)和[工具管理](docs/design.md#工具管理与状态栏)。作者已用 DeepSeek Flash 实测 `get_time` 按策略自动执行、手动拒绝并回传附言，见[TUI 操作与验证](docs/implementation.md#tui-操作与验证)。
 
-首批内置工具为 `read_file`、`write_file`、`delete_file`、`list_directory`、`get_time`。直接用 Rust 实现。具体文件访问范围留到文件工具阶段讨论。Shell 和 MCP 暂不接入。
+目前仅实现并注册了 `get_time`。下一步先讨论文件访问范围、写入覆盖和删除边界，再用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory`。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
 
 作者在本机整理了协议资料快照，位于 `%USERPROFILE%\Documents\证道拾遗\协议参考\2026-10-04`，不在仓库内。到具体协议实现时再按协议和主题查阅，注意区分快照日期与当前协议版本。
 
