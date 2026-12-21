@@ -86,7 +86,9 @@ try {
 
 ### 3. 接入内置工具和协议
 
-首批用 Rust 实现 `read_file`、`write_file`、`delete_file`、`list_directory` 和 `get_time`。区分模型可选参数（如行数、递归）、工具自身约定（如行号起点、默认值）与用户权限。文件访问范围、覆盖与删除边界留到具体实现时讨论，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
+在已有的 `get_time` 之外，用 Rust 实现[四个文件工具](design.md#文件工具)。工具负责解释路径，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
+
+用两个不同的临时目录模拟 `cwd` 和 `home`，分别放入内容不同的同名文件。用相对路径读写、列目录和删除，验证只影响 `cwd` 下的目标。再用绝对路径写入 `home`，验证 Ask 时提交前文件不变，允许后覆盖原内容，拒绝时保留原内容。核对模型收到的环境块只有 `home` 和 `cwd`。
 
 [Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。Chat Completions 和 Generate Content 的工具协议后续再接。
 

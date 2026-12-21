@@ -30,7 +30,21 @@ user  输入 4
 
 编辑输入 2 时，若实际环境为 B，先截掉旧的第 2 轮及以后各轮，再用 B 发起新一轮。由于保留的第 1 轮是 A，新输入前会出现 B。若实际环境仍为 A，则不附加。编辑模型正文保留所在轮的原快照。两种编辑都不会还原磁盘或工作目录。
 
-每个会话分配独立工作区，供模型存放草稿、临时文件和产物，例如 `~/.shiomi/sessions/<session-id>/workspace/`。区分工作区位置和解析相对路径的基准目录。首版候选字段为工作目录、会话工作区和操作系统。目录布局、相对路径默认基准及工作区内的授权方式尚未定案。暂不增加 `get_environment`、`pwd` 或 `cd`。
+首版只提供两个绝对路径。暂不增加 `get_environment`、`pwd` 或 `cd`。
+
+```xml
+<environment_context>
+  <home>C:\Users\Alice\.shiomi\sessions\abc\workspace</home>
+  <cwd>C:\Projects\shiomi</cwd>
+</environment_context>
+```
+
+- `home` 指分配给本会话的模型工作区，区别于操作系统用户的主目录。每个会话有独立目录，供模型存放草稿、临时文件和产物。上面的目录布局仅为示例。
+- `cwd` 指启动 Shiomi 时的工作目录。四个文件工具都接受绝对路径，所有相对路径统一以 `cwd` 为基准。模型自行选择操作位置。例如上面的 `test.txt` 指向 `C:\Projects\shiomi\test.txt`。要写入会话工作区，模型可以使用 `home` 下的绝对路径。
+
+### 文件工具
+
+`read_file` 读取文件，`list_directory` 列出目录内容，`write_file` 在文件不存在时创建、存在时覆盖，`delete_file` 删除文件。四个工具遵循操作系统权限和现有工具审批策略，不另设路径白名单、覆盖开关或删除确认。工作区按普通目录处理。例如 `write_file` 的有效策略为 Ask 时，写入 `home` 同样需要询问。
 
 ## 一次生成停止后，任务是否结束
 
