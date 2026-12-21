@@ -10,7 +10,7 @@
 
 OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
+以下复跑步骤适用于当前代码。实例工作区尚未接入，目前默认配置为 `~/.shiomi/settings.toml`，也可用 `SHIOMI_CONFIG` 指定文件。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
 配置好 AGENT_NAME、PROMPT_PATH、PROMPT_FILES、DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
 
@@ -72,6 +72,11 @@ try {
 
 ### 环境快照与工具行验收（待实现）
 
+先核对 [CLI](../src/main.rs)、[提示词加载](../src/prompt.rs)、[服务商测试入口](../tests/common/mod.rs) 和 [OneShot 子进程](../src/frontend/tests/http.rs)。改用实例 home 后，移除对 `PROMPT_PATH` 的依赖，更新复跑命令。用临时目录验证以下行为。
+
+- 只提供名称时默认使用 `~/.shiomi/{AGENT_NAME}/settings.toml`。指定 `AGENT_HOME` 后默认配置随 home 改变，`SHIOMI_CONFIG` 只覆盖设置文件路径。
+- 同一实例的两个会话共享 home，默认 cwd 等于 home。另选 cwd 后仍从 home 按顺序加载提示词。修改提示词后，旧会话重试沿用原 briefing，新会话读到新内容。
+
 目前 [Launch](../src/program/launch.rs) 还没有环境字段。[Craft::fly](../src/flight.rs) 创建 Launch，`burn` 每次把历史和当前轮一起交给协议。前者适合采集一次快照，后者应复用它。按[环境设计](design.md#环境快照与会话工作区)扩展[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。
 
 | 场景 | 验收点 |
@@ -86,9 +91,11 @@ try {
 
 ### 3. 接入内置工具和协议
 
-在已有的 `get_time` 之外，用 Rust 实现[四个文件工具](design.md#文件工具)。工具负责解释路径，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
+在已有的 `get_time` 之外，用 Rust 实现[九个文件工具](design.md#文件工具)。工具负责解释路径，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
 
 用两个不同的临时目录模拟 `cwd` 和 `home`，分别放入内容不同的同名文件。用相对路径读写、列目录和删除，验证只影响 `cwd` 下的目标。再用绝对路径写入 `home`，验证 Ask 时提交前文件不变，允许后覆盖原内容，拒绝时保留原内容。核对模型收到的环境块只有 `home` 和 `cwd`。
+
+补充文件工具验收。分页读取检查 `has_more` 和续读位置，编辑时零匹配和多处匹配均应保持原文。验证递归建目录、非递归列目录、默认拒删非空目录和显式递归删除。对移动和复制分别验证目标文件已存在时默认不变、显式覆盖只需一次获准调用、拒绝后源和目标均不变。复制目录还要检查 `recursive`。审批摘要应能区分覆盖和递归。注册新工具后，禁用 `get_time` 的测试只应断言它不在声明中，其他启用项仍可见。
 
 [Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。Chat Completions 和 Generate Content 的工具协议后续再接。
 

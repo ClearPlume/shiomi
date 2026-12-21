@@ -12,6 +12,17 @@ Burn.output 保存模型产生的 Element，包括正文、思考概述和工具
 
 ## 环境快照与会话工作区
 
+一个 Shiomi 实例运行一个 Agent。以 Sakura 为例，打开新会话时，她仍能访问同一份提示词、技能和工作文件。每个会话有独立的历史和策略覆盖。模型、服务商和协议由 Binding 记录，不决定 Agent 的身份。
+
+| 配置 | 用途 |
+|---|---|
+| `AGENT_NAME` | Agent 名称，例如 `Sakura` |
+| `AGENT_HOME` | 可指定实例工作区，默认 `~/.shiomi/{AGENT_NAME}` |
+| `SHIOMI_CONFIG` | 可指定设置文件，默认 `<home>/settings.toml` |
+| `PROMPT_FILES` | 按列出的顺序加载提示词，相对路径基于 `home`，移除 `PROMPT_PATH` |
+
+创建会话时将拼好的 briefing 存入 Program。之后即使磁盘上的提示词发生变化，当前会话编辑、重试和续聊都沿用原 briefing。新会话读取当时的文件。技能由实例管理，具体加载机制留待后续实现。
+
 客户端在发起每个 Launch 时记录当时的完整环境。发给模型的 `environment_context` 保持精简。首轮在用户输入前提供一份，之后仅在环境相对上一轮变化时提供新的完整快照。每次构造请求都从保留的历史重新得出这些位置，后续 Burn 不重复追加。
 
 例如四次输入对应的快照依次为 A、A、B、A。省略模型输出和工具结果后，模型看到的顺序如下。
@@ -34,17 +45,33 @@ user  输入 4
 
 ```xml
 <environment_context>
-  <home>C:\Users\Alice\.shiomi\sessions\abc\workspace</home>
+  <home>C:\Users\Alice\.shiomi\Sakura</home>
   <cwd>C:\Projects\shiomi</cwd>
 </environment_context>
 ```
 
-- `home` 指分配给本会话的模型工作区，区别于操作系统用户的主目录。每个会话有独立目录，供模型存放草稿、临时文件和产物。上面的目录布局仅为示例。
-- `cwd` 指启动 Shiomi 时的工作目录。四个文件工具都接受绝对路径，所有相对路径统一以 `cwd` 为基准。模型自行选择操作位置。例如上面的 `test.txt` 指向 `C:\Projects\shiomi\test.txt`。要写入会话工作区，模型可以使用 `home` 下的绝对路径。
+- `home` 是实例的长期工作区，所有会话共享。
+- `cwd` 是会话的工作目录，默认等于 `home`。上例展示了会话另选项目目录时的快照，`test.txt` 将指向 `C:\Projects\shiomi\test.txt`。切换项目不改变提示词和设置文件的来源。
 
 ### 文件工具
 
-`read_file` 读取文件，`list_directory` 列出目录内容，`write_file` 在文件不存在时创建、存在时覆盖，`delete_file` 删除文件。四个工具遵循操作系统权限和现有工具审批策略，不另设路径白名单、覆盖开关或删除确认。工作区按普通目录处理。例如 `write_file` 的有效策略为 Ask 时，写入 `home` 同样需要询问。
+首批共十个工具，包括已有的 `get_time` 和以下九个文件工具。所有路径参数都接受绝对路径，相对路径按当前 Launch 快照的 `cwd` 解析。操作范围遵循系统权限和[工具审批策略](#工具启用与执行策略)。`home`、提示词和设置文件都按普通路径处理，不另设路径白名单或二次确认。
+
+| 工具 | 参数 | 行为 |
+|---|---|---|
+| `read_file` | `path, offset?, limit?` | 按行读取 UTF-8 文本，行号从 1 开始。返回内容、起止行号和 `has_more`，限制单次返回量 |
+| `write_file` | `path, content` | 创建或完整覆盖文件，自动创建缺失的父目录 |
+| `edit_file` | `path, old_text, new_text` | 原文恰好匹配一处才替换，空的新文本表示删除匹配内容 |
+| `delete_file` | `path` | 仅删除文件 |
+| `list_directory` | `path` | 列出直接子项的名称和类型 |
+| `create_directory` | `path` | 递归创建目录，目标已是目录时成功 |
+| `remove_directory` | `path, recursive=false` | 默认只删除空目录，显式递归时可删除整棵目录树 |
+| `move_path` | `source, destination, overwrite=false` | 移动或重命名文件或目录 |
+| `copy_path` | `source, destination, recursive=false, overwrite=false` | 复制文件，复制目录需显式开启递归 |
+
+移动和复制以 `destination` 为目标路径。目标已存在时默认失败并保留原内容。显式传入 `overwrite=true` 可在一次调用中覆盖目标，无需模型先发起删除。审批摘要应显示源、目标和已开启的覆盖或递归选项。参数只描述操作，不改变授权策略。
+
+目录冲突仍需区分合并与替换。例如把含有 a.txt 的目录复制到已有 b.txt 的目录，合并会保留 b.txt，整目录替换会删除它。非空目标目录的处理留待实现前确认。
 
 ## 一次生成停止后，任务是否结束
 
@@ -163,7 +190,7 @@ Ctrl+G 中止整个 Launch，2 只拒绝选中的调用。中止后以 `Landing:
 
 ```text
 ▸ list_directory  src/ → 8 个文件，3 个目录
-▸ read_file  src/app.rs → 读取 1–200 行，共 342 行
+▸ read_file  src/app.rs → 读取 1–200 行，后续还有内容
 ▾ write_file  notes.txt → 已新建，写入 1 行
     授权  本次允许
     参数  {"path":"notes.txt","content":"整理笔记"}

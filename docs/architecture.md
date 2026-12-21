@@ -1,6 +1,6 @@
 # Shiomi 架构
 
-Shiomi 是用 Rust 编写的多服务商流式 LLM 客户端，采用同步 I/O。它要支持一种具体的交互：模型可以调用工具、读到结果后继续回答；用户也可以回到过去，修改自己的输入或模型的正文。为此，系统必须同时回答两个问题：这次请求怎样适配服务商，以及这次响应在会话里处于什么位置。
+Shiomi 是用 Rust 编写的支持多服务商流式对话的个人 AI Agent 运行时，采用同步 I/O。它要支持一种具体的交互：模型可以调用工具、读到结果后继续回答；用户也可以回到过去，修改自己的输入或模型的正文。为此，系统必须同时回答两个问题：这次请求怎样适配服务商，以及这次响应在会话里处于什么位置。
 
 ## 当前的纯文本对话
 
@@ -15,7 +15,7 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 
 ## 全局资源与会话
 
-当前 CLI 启动一次只创建一个 Session，应用和会话的生命周期重叠。下表描述当前分工，验证情况见[实现笔记](implementation.md#现在接到哪里)。
+一个实例运行一个 Agent。全局指当前实例，工具、设置和将来的技能由其各会话共享。当前 CLI 启动一次只创建一个 Session，应用和会话的生命周期重叠。下表描述当前分工，验证情况见[实现笔记](implementation.md#现在接到哪里)。
 
 | 归属 | 职责 |
 | --- | --- |
@@ -33,6 +33,8 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 
 ## 环境信息如何进入请求（待实现）
 
+实例持有长期工作区 home，会话持有默认指向 home 的 cwd。工具实例全局共享，因此文件工具解析相对路径时应使用本轮的 cwd，避免另一个会话的项目目录影响本次调用。
+
 每个 Launch 在发起时保存一份完整的环境快照。这样只看一轮就能知道当时的环境，编辑历史后也无需同步维护“上次已发送环境”。同一 Launch 的各个 Burn 共用这份快照。
 
 协议按历史顺序处理已保留的 Launch 和正在运行的 Launch，比较相邻快照，按[环境快照与会话工作区](design.md#环境快照与会话工作区)决定在哪些输入前提供环境信息。协议中的 user 角色可以承载客户端提供的事实；只有用户自己的输入属于 directive。环境不改写 briefing，也不占用工具调用和结果的位置。
@@ -42,12 +44,12 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 假设用户说“读一下配置，告诉我端口”。目标流程如下：
 
 1. 前端把输入作为 directive 交给 Session。Session 持有 Program，会话执行器 Craft 为这次输入创建一个 Launch。
-2. Craft 把已结束的 Launch 和正在进行的 Launch 一起交给协议层。第一次请求中，当前轮只有 directive。
+2. Craft 把已结束的 Launch 和正在进行的 Launch 一起交给协议层。第一次请求中，当前轮尚无 Burn。协议按需在 directive 前提供环境快照。
 3. 模型要求读取配置。此次响应形成第一个 Burn。工具调用属于模型，因此记入 output；本地批准并执行后，读取结果记入同一 Burn 的 results。
 4. Craft 再次构造请求。此时同一个 Launch 里已经有调用和结果，模型据此回答“端口是 8080”。这次响应形成第二个 Burn。
 5. 本轮结束，Session 将完成的 Launch 纳入 Program。用户看见两次模型响应，历史里只有一次用户发起的轮次。
 
-因此 Program 保存 briefing、binding 和各轮 Launch；Launch 保存 directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
+因此 Program 保存 briefing、binding 和各轮 Launch；目标设计中 Launch 保存环境快照、directive、trajectory 和 landing；trajectory 中的 Burn 记录一次响应及其工具结果。旧稿里的 Mission、Maneuver 可分别对照今天的 Program、Launch。旧稿还让 Burn 判定是否继续；新结构里 Burn 是历史数据，控制循环属于 Craft。
 
 ## 工具定义与运行时调用
 
