@@ -79,6 +79,9 @@ where
     Pv: Serves<P> + Send + Sync + 'static,
     M: ModelFor<Pv> + Send + Sync + 'static,
 {
+    fn app(&self) -> shiomi::app::Shiomi {
+        self.app().clone()
+    }
     fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
         self.fly(program, directive, pilot)
     }

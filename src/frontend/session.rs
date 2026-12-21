@@ -1,4 +1,6 @@
+use super::relay::Approval;
 use super::relay::{Event, Flight, Relay};
+use shiomi::app::{Policy, Shiomi, approval::Batch};
 use shiomi::error::Error;
 use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
@@ -6,6 +8,7 @@ use shiomi::program::Program;
 use shiomi::program::content::Content;
 use shiomi::program::launch::{Landing, Launch};
 use shiomi::store::{Mismatch, Opened};
+use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::TryRecvError};
 
 pub struct Session<F> {
@@ -13,9 +16,15 @@ pub struct Session<F> {
     read_only: Option<Mismatch>,
     fly: Arc<F>,
     flight: Option<Flight>,
+    pub(super) overrides: BTreeMap<String, Policy>,
+    approval: Option<Approval>,
+    pub(super) interactive: bool,
 }
 
 pub trait Fly: Send + Sync + 'static {
+    fn app(&self) -> Shiomi {
+        Shiomi::default()
+    }
     fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error>;
 }
 
@@ -31,6 +40,9 @@ impl<F: Fly> Session<F> {
             read_only,
             fly: Arc::new(fly),
             flight: None,
+            overrides: BTreeMap::new(),
+            approval: None,
+            interactive: false,
         }
     }
 
@@ -46,9 +58,33 @@ impl<F: Fly> Session<F> {
         self.read_only.is_some()
     }
 
-    pub fn abort(&self) {
+    pub fn app(&self) -> Shiomi {
+        self.fly.app()
+    }
+    pub fn aborted(&self) -> bool {
+        self.flight.as_ref().is_some_and(Flight::aborted)
+    }
+    pub fn batch(&self) -> Option<&Batch> {
+        self.approval.as_ref().map(|a| &a.batch)
+    }
+    pub fn batch_mut(&mut self) -> Option<&mut Batch> {
+        self.approval.as_mut().map(|a| &mut a.batch)
+    }
+
+    pub fn submit(&mut self) -> bool {
+        let Some(verdicts) = self.batch().and_then(Batch::verdicts) else {
+            return false;
+        };
+        let approval = self.approval.take().unwrap();
+        self.overrides = approval.batch.overrides;
+        let _ = approval.reply.send(Ok(Some(verdicts)));
+        true
+    }
+
+    pub fn abort(&mut self) {
         if let Some(flight) = &self.flight {
             flight.abort();
+            self.approval = None;
         }
     }
 
@@ -102,26 +138,25 @@ impl<F: Fly> Session<F> {
         };
         match event {
             Some(Event::Delta(delta)) => Ok(Some(delta)),
-            Some(Event::Approval(approval)) => {
-                let decision = if flight.aborted() {
-                    Ok(None)
-                } else {
-                    approval.batch.submit().and_then(|reply| {
-                        if reply.is_some() {
-                            return Ok(reply);
-                        }
+            Some(Event::Approval(mut approval)) => {
+                if !flight.aborted() {
+                    approval.batch.overrides.clone_from(&self.overrides);
+                    self.approval = Some(approval);
+                    if !self.submit() && !self.interactive {
+                        let approval = self.approval.take().unwrap();
                         let pending = approval
                             .batch
                             .items
                             .iter()
-                            .filter(|item| item.failure.is_none() && approval.batch.preview(item).is_none())
+                            .filter(|item| approval.batch.pending(item))
                             .map(|item| item.call.name.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
-                        Err(Error::Session(format!("无法审批 {pending}，当前没有可用的交互输入，整批未执行")))
-                    })
-                };
-                let _ = approval.reply.send(decision);
+                        let _ = approval
+                            .reply
+                            .send(Err(Error::Session(format!("无法审批 {pending}，当前没有可用的交互输入，整批未执行"))));
+                    }
+                }
                 Ok(None)
             }
             terminal => {

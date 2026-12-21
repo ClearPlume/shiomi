@@ -11,17 +11,66 @@ use std::sync::{Arc, Mutex, RwLock};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Policy {
-    Disabled,
     #[default]
     Ask,
     Allow,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolSettings {
+    pub enabled: bool,
+    pub policy: Policy,
+}
+
+impl Default for ToolSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            policy: Policy::Ask,
+        }
+    }
+}
+
+// Accept the original [tools] name = "disabled" / "ask" / "allow" format.
+fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ToolSettings>, D::Error> {
+    #[derive(Deserialize)]
+    enum Disabled {
+        #[serde(rename = "disabled")]
+        Disabled,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Current(ToolSettings),
+        Legacy(Policy),
+        Off(Disabled),
+    }
+    let entries = BTreeMap::<String, Entry>::deserialize(d)?;
+    Ok(entries
+        .into_iter()
+        .map(|(name, entry)| {
+            let settings = match entry {
+                Entry::Current(settings) => settings,
+                Entry::Legacy(policy) => ToolSettings {
+                    policy,
+                    ..Default::default()
+                },
+                Entry::Off(_) => ToolSettings {
+                    enabled: false,
+                    ..Default::default()
+                },
+            };
+            (name, settings)
+        })
+        .collect())
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    #[serde(default)]
-    tools: BTreeMap<String, Policy>,
+    #[serde(default, deserialize_with = "read_tools")]
+    tools: BTreeMap<String, ToolSettings>,
 }
 
 #[derive(Default)]
@@ -59,36 +108,36 @@ impl Shiomi {
         self.0.running.read().unwrap()
     }
 
-    pub fn policy(&self, name: &str) -> Policy {
+    pub fn tool_names(&self) -> impl Iterator<Item = &str> {
+        self.0.tools.iter().map(|tool| tool.spec.name.as_str())
+    }
+
+    pub fn settings(&self, name: &str) -> ToolSettings {
         self.0.settings.lock().unwrap().tools.get(name).copied().unwrap_or_default()
     }
 
     pub(crate) fn enabled(&self, name: &str) -> Option<&RegisteredTool> {
-        self.0.tools.iter().find(|t| t.spec.name == name && self.policy(name) != Policy::Disabled)
+        self.0.tools.iter().find(|t| t.spec.name == name && self.settings(name).enabled)
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.0
             .tools
             .iter()
-            .filter(|t| self.policy(&t.spec.name) != Policy::Disabled)
+            .filter(|t| self.settings(&t.spec.name).enabled)
             .map(|t| t.spec.clone())
             .collect()
     }
 
-    pub fn set_policy(&self, name: &str, policy: Policy) -> Result<(), Error> {
+    pub fn set_settings(&self, name: &str, settings: ToolSettings) -> Result<(), Error> {
         let _idle = self
             .0
             .running
             .try_write()
             .map_err(|_| Error::Session("运行期间不能修改工具设置".into()))?;
-        self.save([(name, policy)])
-    }
-
-    fn save<'a>(&self, changes: impl IntoIterator<Item = (&'a str, Policy)>) -> Result<(), Error> {
         let mut current = self.0.settings.lock().unwrap();
         let mut next = current.clone();
-        next.tools.extend(changes.into_iter().map(|(name, p)| (name.to_owned(), p)));
+        next.tools.insert(name.to_owned(), settings);
         if current.tools == next.tools {
             return Ok(());
         }
@@ -118,15 +167,23 @@ mod tests {
     fn policies_are_shared_persistent_and_locked_during_flight() {
         let path = std::env::temp_dir().join(format!("shiomi-policy-{}.toml", std::process::id()));
         let app = Shiomi::open(path.clone(), vec![]).unwrap();
-        assert_eq!(app.policy("ping"), Policy::Ask);
         let other = app.clone();
-        app.set_policy("ping", Policy::Allow).unwrap();
-        assert_eq!(other.policy("ping"), Policy::Allow);
+        let mut settings = app.settings("ping");
+        assert!(settings.enabled);
+        assert_eq!(settings.policy, Policy::Ask);
+        settings.policy = Policy::Allow;
+        app.set_settings("ping", settings).unwrap();
+        assert_eq!(other.settings("ping"), settings);
         let active = other.running();
-        assert!(app.set_policy("ping", Policy::Disabled).is_err());
+        settings.enabled = false;
+        assert!(app.set_settings("ping", settings).is_err());
         drop(active);
-        app.set_policy("ping", Policy::Disabled).unwrap();
-        assert_eq!(Shiomi::open(path.clone(), vec![]).unwrap().policy("ping"), Policy::Disabled);
-        fs::remove_file(path).unwrap();
+        app.set_settings("ping", settings).unwrap();
+        assert_eq!(Shiomi::open(path.clone(), vec![]).unwrap().settings("ping"), settings);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(app.set_settings("ping", ToolSettings::default()).is_err());
+        assert_eq!(other.settings("ping"), settings);
+        fs::remove_dir(path).unwrap();
     }
 }

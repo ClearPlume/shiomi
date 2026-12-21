@@ -44,6 +44,10 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
         }
     }
 
+    pub fn app(&self) -> &Shiomi {
+        &self.app
+    }
+
     pub fn binding(&self) -> Binding {
         Binding {
             provider: V::NAME.to_string(),
@@ -197,7 +201,7 @@ fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bo
     } else if pilot.aborted() {
         Ok(None)
     } else {
-        pilot.approve(Batch { app: app.clone(), items })
+        pilot.approve(Batch::new(app.clone(), items))
     }
     .and_then(|reply| match reply {
         Some(v) if v.len() != count => Err(Error::Session("审批结果数量不匹配".into())),

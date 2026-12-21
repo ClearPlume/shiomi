@@ -267,7 +267,7 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
             if self.1 == 0 {
                 return Ok(None);
             }
-            batch.submit()
+            Ok(batch.verdicts())
         }
         fn telemetry(&self, _: Delta) {}
         fn aborted(&self) -> bool {
