@@ -15,9 +15,9 @@ TUI 已接入[批量审批](docs/design.md#批量审批)和[工具管理](docs/d
 
 目前仅实现并注册了 `get_time`。已接入[实例配置与系统指令](docs/design.md#实例配置与系统指令)。`home` 默认是 `~/.shiomi/{AGENT_NAME}`，可由 `AGENT_HOME` 指定。实例从 `<home>/settings.toml` 读取设置。新建 Program 时先加载 `system/AGENTS.md`，再按 `[system].files` 的顺序拼接其余指令。入口缺失时自动创建，已有文件即使为空也保留。已有会话沿用原 briefing。
 
-下一步实现 TUI `/system`，管理启用状态和顺序，保存时保留工具设置。
+TUI `/system` 已支持查看、启用、禁用和排序，保存时保留工具设置。见[操作说明](docs/implementation.md#实例配置与系统指令验收)。
 
-按[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)实现会话 `cwd`，默认等于 `home`。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供，默认隐藏、可查看、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
+下一步按[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)实现会话 `cwd`，默认等于 `home`。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供，默认隐藏、可查看、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
 
 接下来用 Rust 实现[九个文件工具](docs/design.md#文件工具)，并按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整 TUI。相对路径统一按本轮 `cwd` 解析，`home` 沿用普通目录的审批规则。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
 

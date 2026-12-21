@@ -28,6 +28,8 @@ impl<F: Fly> Tui<F> {
 
         if self.mode == Mode::Tools {
             self.render_tools(frame, chat_area.union(input_area));
+        } else if let Mode::System(page) = &mut self.mode {
+            page.render(frame, chat_area.union(input_area), self.hint.as_ref().map(|h| h.0.as_str()));
         } else if let Mode::Edit(..) = self.mode {
             self.edit_chat(
                 frame,
@@ -60,7 +62,7 @@ impl<F: Fly> Tui<F> {
         } else {
             String::new()
         };
-        let lock = if self.mode == Mode::Tools && (self.session.busy() || self.session.read_only()) {
+        let lock = if matches!(self.mode, Mode::Tools | Mode::System(_)) && (self.session.busy() || self.session.read_only()) {
             " 只读"
         } else {
             ""
@@ -118,7 +120,15 @@ impl<F: Fly> Tui<F> {
         if self.mode == Mode::Insert
             && let Some(command) = &self.command
         {
-            frame.render_widget(Paragraph::new(format!("{command}\n› /tools  工具管理")).block(Block::bordered()), area);
+            let mut lines = vec![Line::from(command.as_str())];
+            for (i, (name, label)) in super::commands(command).enumerate() {
+                lines.push(if i == self.command_index {
+                    Line::from(format!("› {name}  {label}")).cyan()
+                } else {
+                    Line::from(format!("  {name}  {label}"))
+                });
+            }
+            frame.render_widget(Paragraph::new(lines).block(Block::bordered()), area);
             return;
         }
         if let Some((message, level, _)) = &self.hint {
@@ -150,22 +160,26 @@ impl<F: Fly> Tui<F> {
         let tokens = self.estimate_tokens();
 
         let hotkey = match self.mode {
+            Mode::System(ref page) if page.preview.is_some() => "Esc 返回列表 · ↑↓ 滚动 · Home/End 首尾",
+            Mode::System(_) if self.session.busy() => "Esc 返回 · ↑↓ 选择 · Enter 查看 · r 刷新 · Ctrl+G 中止",
+            Mode::System(_) if self.session.read_only() => "Esc 返回 · ↑↓ 选择 · Enter 查看 · r 刷新",
+            Mode::System(_) => "Esc 返回 · ↑↓ 选择 · Enter 查看 · e 启用/禁用 · Ctrl+↑↓ 排序 · r 刷新",
             Mode::Tools if self.session.busy() => "Esc 返回 · ↑↓ 浏览 · Ctrl+G 中止",
             Mode::Tools if self.session.read_only() => "Esc 返回 · ↑↓ 浏览",
             Mode::Tools => "Esc 返回 · ↑↓ 选择 · e 启用/禁用 · g 全局策略 · s 会话策略",
             Mode::Approve => "1 允许 2 拒绝 0 清除 n 附言 p 会话策略 Enter 提交 Ctrl+G 中止",
             Mode::Note(_) => "Enter 保存附言 · Esc 取消 · Shift+Enter 换行 · Ctrl+G 中止",
-            Mode::Insert if self.command.is_some() => "Enter 打开 · Esc 取消",
-            Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools 工具管理",
+            Mode::Insert if self.command.is_some() => "↑↓ 选择 · Enter/Tab 打开 · Esc 取消",
+            Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools · /system",
             Mode::Select if self.session.busy() => "Ctrl+G 中止 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
             _ if self.session.read_only() => "Read only · Esc: select · Space: expand · q: quit",
-            Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · /tools 工具管理",
+            Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · /tools · /system",
             Mode::Select => "i 输入 · Enter 编辑 · r 重试 · Space 展开 · ↑↓ 选择 · Ctrl+↑↓ 滚动 · q 退出",
             Mode::Edit(..) => "Esc: [Cancel] · Enter: save · Shift-Enter: newline",
         };
 
         let statistics = match self.mode {
-            Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
+            Mode::System(_) | Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
             Mode::Insert => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
             Mode::Select => Line::from(format!("{} / {messages}", if messages == 0 { 0 } else { self.selected + 1 },)).gray(),
             Mode::Edit(..) => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),

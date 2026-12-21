@@ -10,6 +10,14 @@ fn read(path: &Path) -> Result<String, Error> {
     fs::read_to_string(path).map_err(|e| Error::Session(format!("{}: {e}", path.display())))
 }
 
+pub(crate) fn validate(file: &str) -> Result<(), Error> {
+    let path = Path::new(file);
+    if file.is_empty() || path.components().any(|c| !matches!(c, Component::Normal(_))) || file.eq_ignore_ascii_case(ENTRY) {
+        return Err(Error::Session(format!("无效的 system.files 条目: {file:?}")));
+    }
+    Ok(())
+}
+
 pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<String, Error> {
     let dir = home.join("system");
     let entry = dir.join(ENTRY);
@@ -22,11 +30,8 @@ pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<Stri
 
     let mut parts = vec![read(&entry)?.replace(COMMENT, "")];
     for file in files {
-        let path = Path::new(file);
-        if file.is_empty() || path.components().any(|c| !matches!(c, Component::Normal(_))) || file.eq_ignore_ascii_case(ENTRY) {
-            return Err(Error::Session(format!("无效的 system.files 条目: {file:?}")));
-        }
-        parts.push(read(&dir.join(path))?);
+        validate(file)?;
+        parts.push(read(&dir.join(file))?);
     }
     Ok(parts.join("\n\n"))
 }

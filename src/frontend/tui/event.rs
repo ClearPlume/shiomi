@@ -38,6 +38,7 @@ impl<F: Fly> Tui<F> {
         }
         match self.mode {
             Mode::Tools => self.manage(key),
+            Mode::System(_) => self.manage_system(key),
             Mode::Approve => self.approve(key),
             Mode::Note(_) => self.edit_mode(key),
             Mode::Insert if self.command.is_some() => self.command_key(key),
@@ -85,15 +86,29 @@ impl<F: Fly> Tui<F> {
         self.enter_approval();
     }
 
+    fn open_command(&mut self, name: &str) {
+        self.hint = None;
+        match name {
+            "/tools" => self.mode = Mode::Tools,
+            "/system" => match super::system::SystemPage::open(&self.session.app()) {
+                Ok(page) => self.mode = Mode::System(page),
+                Err(e) => self.hint(e, HintLevel::Error),
+            },
+            _ => unreachable!(),
+        }
+    }
+
     fn command_key(&mut self, key: KeyEvent) {
         let mut command = self.command.take().unwrap();
         match key.code {
             KeyCode::Esc => return,
             KeyCode::Enter | KeyCode::Tab => {
-                self.hint = None;
-                self.mode = Mode::Tools;
+                let (name, _) = super::commands(&command).nth(self.command_index).unwrap();
+                self.open_command(name);
                 return;
             }
+            KeyCode::Up => self.command_index = self.command_index.saturating_sub(1),
+            KeyCode::Down => self.command_index += 1,
             KeyCode::Backspace => {
                 command.pop();
                 if command.is_empty() {
@@ -107,7 +122,9 @@ impl<F: Fly> Tui<F> {
                 return;
             }
         }
-        if "/tools".starts_with(&command) {
+        let count = super::commands(&command).count();
+        if count > 0 {
+            self.command_index = self.command_index.min(count - 1);
             self.command = Some(command);
         } else {
             self.textarea.insert_str(command);
@@ -121,7 +138,10 @@ impl<F: Fly> Tui<F> {
             };
         } else {
             match key_event.code {
-                KeyCode::Char('/') if self.textarea.cursor().1 == 0 => self.command = Some("/".into()),
+                KeyCode::Char('/') if self.textarea.cursor().1 == 0 => {
+                    self.command_index = 0;
+                    self.command = Some("/".into());
+                }
                 KeyCode::Esc => {
                     self.mode = Mode::Select;
                     self.selected = self.messages.len().saturating_sub(1);
@@ -130,10 +150,9 @@ impl<F: Fly> Tui<F> {
                     self.textarea.input(key_event);
                 }
                 KeyCode::Enter => {
-                    if self.textarea.lines() == ["/tools"] {
+                    if let Some((name, _)) = super::COMMANDS.into_iter().find(|(name, _)| self.textarea.lines() == [*name]) {
                         self.textarea.clear();
-                        self.mode = Mode::Tools;
-                        self.hint = None;
+                        self.open_command(name);
                     } else if self.chat(self.textarea.lines().join("\n"), None) {
                         self.textarea.clear();
                     }

@@ -67,7 +67,7 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
         .collect())
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     #[serde(default)]
@@ -76,7 +76,7 @@ struct Settings {
     tools: BTreeMap<String, ToolSettings>,
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SystemSettings {
     files: Vec<String>,
@@ -144,7 +144,7 @@ impl Shiomi {
 
     pub fn new_program(&self, binding: Binding) -> Result<Program, Error> {
         let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
-        let files = self.0.settings.lock().unwrap().system.files.clone();
+        let files = self.system_files();
         let briefing = crate::prompt::briefing(home, self.name(), &files)?;
         Ok(Program::new(binding, briefing))
     }
@@ -175,15 +175,32 @@ impl Shiomi {
     }
 
     pub fn set_settings(&self, name: &str, settings: ToolSettings) -> Result<(), Error> {
+        self.update_settings(|next| {
+            next.tools.insert(name.to_owned(), settings);
+        })
+    }
+
+    pub fn system_files(&self) -> Vec<String> {
+        self.0.settings.lock().unwrap().system.files.clone()
+    }
+
+    pub fn set_system_files(&self, files: Vec<String>) -> Result<(), Error> {
+        for file in &files {
+            crate::prompt::validate(file)?;
+        }
+        self.update_settings(|next| next.system.files = files)
+    }
+
+    fn update_settings(&self, update: impl FnOnce(&mut Settings)) -> Result<(), Error> {
         let _idle = self
             .0
             .running
             .try_write()
-            .map_err(|_| Error::Session("运行期间不能修改工具设置".into()))?;
+            .map_err(|_| Error::Session("运行期间不能修改全局设置".into()))?;
         let mut current = self.0.settings.lock().unwrap();
         let mut next = current.clone();
-        next.tools.insert(name.to_owned(), settings);
-        if current.tools == next.tools {
+        update(&mut next);
+        if *current == next {
             return Ok(());
         }
         let path = self

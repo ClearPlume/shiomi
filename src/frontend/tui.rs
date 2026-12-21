@@ -1,6 +1,7 @@
 mod event;
 mod hint;
 mod render;
+mod system;
 mod tools;
 use std::collections::HashSet;
 use tools::ToolRow;
@@ -61,14 +62,22 @@ pub struct Tui<F> {
     hint: Option<(String, HintLevel, Instant)>,
     running: bool,
     command: Option<String>,
+    command_index: usize,
     tool_index: usize,
     progress: Option<(usize, usize)>,
+}
+
+const COMMANDS: [(&str, &str); 2] = [("/tools", "工具管理"), ("/system", "系统指令")];
+
+fn commands(prefix: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMMANDS.into_iter().filter(move |(name, _)| name.starts_with(prefix))
 }
 
 enum Mode {
     Insert,
     Select,
     Tools,
+    System(system::SystemPage),
     Approve,
     Note(TextArea<'static>),
     Edit(TextArea<'static>),
@@ -86,6 +95,7 @@ impl Display for Mode {
             Mode::Insert => write!(f, "Insert"),
             Mode::Select => write!(f, "Select"),
             Mode::Tools => write!(f, "Tools"),
+            Mode::System(_) => write!(f, "System"),
             Mode::Approve => write!(f, "Approve"),
             Mode::Note(..) => write!(f, "拒绝附言"),
             Mode::Edit(..) => write!(f, "Edit"),
@@ -114,6 +124,7 @@ impl<F: Fly> Tui<F> {
             hint: None,
             running: true,
             command: None,
+            command_index: 0,
             tool_index: 0,
             progress: None,
         };

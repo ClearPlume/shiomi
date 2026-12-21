@@ -33,7 +33,7 @@ OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下�
 
 ## 系统指令如何进入会话
 
-Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例从 `<home>/settings.toml` 读取工具设置和系统指令的加载顺序。保存工具设置时保留系统指令列表。TUI 的 /system 管理界面待实现。
+Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例从 `<home>/settings.toml` 读取工具设置和系统指令的加载顺序。`/tools` 和 `/system` 共用设置写入逻辑。各自只改动对应部分，先保存文件，再更新内存。
 
 创建会话时，Shiomi 按[系统指令的加载规则](design.md#实例配置与系统指令)先读 `<home>/system/AGENTS.md`，再读取已启用的文件，拼成 briefing 存入 Program。拼接在首次请求前完成，无需模型发起工具调用。之后协议始终使用该 Program 的 briefing。文件内容和加载顺序的变化从新会话起生效。
 

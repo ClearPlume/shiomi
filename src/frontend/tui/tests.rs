@@ -259,8 +259,17 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(results[..3].iter().all(|r| matches!(r.outcome, Outcome::Aborted)));
     assert!(matches!(results[3].outcome, Outcome::Unresolved));
 
-    press(&mut tui, [Enter]);
+    fs::create_dir(home.join("system")).unwrap();
+    fs::write(home.join("system/test.md"), "test").unwrap();
+    press(&mut tui, [Enter, Char('/'), Char('s'), Enter]);
     wait_for_batch(&mut tui);
+    let view = screen(&mut tui);
+    assert!(view.contains("System只读") && view.contains("待审批3"), "{view}");
+    press(&mut tui, [Down, Char('e'), Esc]);
+    assert!(app.system_files().is_empty());
+    assert!(tui.mode == Mode::Approve);
+    fs::remove_file(home.join("system/test.md")).unwrap();
+    fs::remove_dir(home.join("system")).unwrap();
     let first = tui.selected;
     press(&mut tui, [Enter, BackTab, Char('1')]);
     assert_eq!(tui.selected, first);
@@ -340,4 +349,66 @@ fn partial_arguments_are_indexed_and_browsing_stays_put() {
         total: 2,
     });
     assert!(screen(&mut tui).contains("执行中1/2"));
+}
+
+#[test]
+fn system_commands_preserve_the_draft_and_save_only_for_future_programs() {
+    use shiomi::{
+        app::{Policy, Shiomi},
+        flight::Craft,
+        model::DeepSeek,
+        protocol::messages::Messages,
+        provider::deepseek::DS,
+        request::Reasoning,
+        tool::{RegisteredTool, get_time::GetTime},
+    };
+    use std::fs;
+    let home = std::env::temp_dir().join(format!("shiomi-system-tui-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let dir = home.join("system");
+    let settings = home.join("settings.toml");
+    let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
+    let craft = Craft::new(Messages, DS, DeepSeek::Flash, Reasoning::Low, app.clone());
+    let initial = app.new_program(craft.binding()).unwrap();
+    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft), "Test".into());
+    fs::write(dir.join("A.md"), "alpha").unwrap();
+    fs::write(dir.join("B.md"), "beta").unwrap();
+    press(&mut tui, [Char('草'), Home, Char('/')]);
+    let menu = screen(&mut tui);
+    assert!(menu.contains("/system") && menu.contains("/tools"));
+    press(&mut tui, [Down, Tab, Char('e')]);
+    tui.key(KeyEvent::new(Down, KeyModifiers::CONTROL));
+    let view = screen(&mut tui);
+    assert!(view.contains("›固定AGENTS.md") && view.contains("禁用A.md"), "{view}");
+    assert!(!settings.exists());
+    press(&mut tui, [Down, Enter]);
+    assert!(screen(&mut tui).contains("alpha"));
+    press(&mut tui, [Esc]);
+    fs::create_dir(&settings).unwrap();
+    press(&mut tui, [Char('e')]);
+    assert!(matches!(tui.hint, Some((_, HintLevel::Error, _))));
+    assert!(app.system_files().is_empty());
+    assert!(screen(&mut tui).contains("›禁用A.md"));
+    fs::remove_dir(&settings).unwrap();
+    press(&mut tui, [Char('e'), Down, Char('e')]);
+    tui.key(KeyEvent::new(Up, KeyModifiers::CONTROL));
+    assert_eq!(app.system_files(), ["B.md", "A.md"]);
+    assert!(screen(&mut tui).contains("›1B.md"));
+    press(&mut tui, [Esc, Char('/'), Char('t'), Enter, Char('g'), Esc, Char('/'), Char('s')]);
+    assert!(!screen(&mut tui).contains("/tools"));
+    press(&mut tui, [Enter, Down, Char('e')]);
+    assert_eq!(app.system_files(), ["A.md"]);
+    assert_eq!(fs::read_to_string(dir.join("B.md")).unwrap(), "beta");
+    fs::write(dir.join("C.md"), "line\n".repeat(40) + "tail").unwrap();
+    press(&mut tui, [Char('r'), Down, Enter, End]);
+    assert!(screen(&mut tui).contains("tail"));
+    press(&mut tui, [Esc, Esc]);
+    assert_eq!(tui.textarea.lines(), ["草"]);
+    assert!(tui.session.program().launches.is_empty());
+    assert_eq!(tui.session.program().briefing.trim(), "You are Test.");
+    let reopened = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+    assert_eq!(reopened.settings("get_time").policy, Policy::Allow);
+    assert_eq!(reopened.system_files(), ["A.md"]);
+    assert!(reopened.new_program(program().binding).unwrap().briefing.ends_with("alpha"));
+    fs::remove_dir_all(home).unwrap();
 }
