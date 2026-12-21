@@ -73,7 +73,7 @@ impl Tool for Read {
 #[test]
 fn app_registers_heterogeneous_tools_with_derived_schemas() {
     let tools = vec![RegisteredTool::new(Ping), RegisteredTool::new(Read::default())];
-    let app = Shiomi::open(std::env::temp_dir().join("shiomi-schema-test.toml"), tools).unwrap();
+    let app = Shiomi::open("Test".into(), std::env::temp_dir().join("shiomi-schema-test"), tools).unwrap();
     let specs = app.specs();
     assert_eq!(specs.len(), 2);
     assert_eq!(specs[0].name, "ping");

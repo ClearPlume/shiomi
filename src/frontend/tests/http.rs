@@ -191,7 +191,6 @@ fn one_shot_messages_with_piped_input() {
             LocalProvider(DS),
             LocalModel(DeepSeek::Flash),
             Reasoning::Low,
-            String::new(),
         );
         if let Err(error) = result {
             eprintln!("Error: {error}");
@@ -212,7 +211,9 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     const ANSWER: &str = r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done"}}
 data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 "#;
-    let config = std::env::temp_dir().join(format!("shiomi-oneshot-{}.toml", std::process::id()));
+    let home = std::env::temp_dir().join(format!("shiomi-oneshot-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let config = home.join("settings.toml");
     for policy in ["ask", "allow", "disabled"] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -225,7 +226,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "frontend::tests::http::one_shot_messages_with_piped_input", "--nocapture"])
             .env(PORT, port.to_string())
-            .env("SHIOMI_CONFIG", &config)
+            .env("AGENT_HOME", &home)
+            .env("AGENT_NAME", "Sakura")
             .env("PROMPT_PATH", std::env::temp_dir())
             .env("PROMPT_FILES", "")
             .stdin(Stdio::piped())
@@ -265,4 +267,5 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         }
     }
     fs::remove_file(config).unwrap();
+    fs::remove_dir(home).unwrap();
 }

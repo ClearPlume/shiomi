@@ -286,7 +286,8 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
     for mode in 0..3 {
         let log = Log::default();
         let app = Shiomi::open(
-            std::env::temp_dir().join("shiomi-batch-test.toml"),
+            "Test".into(),
+            std::env::temp_dir().join("shiomi-batch-test"),
             vec![RegisteredTool::new(Read(log.clone()))],
         )
         .unwrap();

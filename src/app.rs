@@ -1,11 +1,11 @@
 pub mod approval;
-use crate::error::Error;
+use crate::error::{ConfigError, Error};
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +75,8 @@ struct Settings {
 
 #[derive(Default)]
 struct Resources {
-    path: Option<PathBuf>,
+    name: String,
+    home: Option<PathBuf>,
     settings: Mutex<Settings>,
     tools: Vec<RegisteredTool>,
     running: RwLock<()>,
@@ -85,7 +86,34 @@ struct Resources {
 pub struct Shiomi(Arc<Resources>);
 
 impl Shiomi {
-    pub fn open(path: PathBuf, tools: Vec<RegisteredTool>) -> Result<Self, Error> {
+    pub fn from_env(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
+        let name = std::env::var("AGENT_NAME").map_err(|_| ConfigError::NotSet("AGENT_NAME"))?;
+        let home = match std::env::var_os("AGENT_HOME") {
+            Some(path) if path.is_empty() => return Err(ConfigError::NotSet("AGENT_HOME").into()),
+            Some(path) => PathBuf::from(path),
+            None => Self::default_home(&name)?,
+        };
+        Self::open(name, home, tools)
+    }
+
+    fn default_home(name: &str) -> Result<PathBuf, Error> {
+        if Path::new(name).file_name() != Some(name.as_ref()) || name.trim().is_empty() {
+            return Err(Error::Session("AGENT_NAME 必须是单个目录名".into()));
+        }
+        Ok(std::env::home_dir().ok_or(ConfigError::NotSet("AGENT_HOME"))?.join(".shiomi").join(name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    pub fn home(&self) -> Option<&Path> {
+        self.0.home.as_deref()
+    }
+
+    pub fn open(name: String, home: PathBuf, tools: Vec<RegisteredTool>) -> Result<Self, Error> {
+        let home = std::path::absolute(home)?;
+        let path = home.join("settings.toml");
         let settings = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|e| Error::Session(format!("{}: {e}", path.display())))?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
@@ -97,7 +125,8 @@ impl Shiomi {
             }
         }
         Ok(Self(Arc::new(Resources {
-            path: Some(path),
+            name,
+            home: Some(home),
             settings: Mutex::new(settings),
             tools,
             ..Default::default()
@@ -141,7 +170,10 @@ impl Shiomi {
         if current.tools == next.tools {
             return Ok(());
         }
-        let path = self.0.path.as_ref().ok_or_else(|| Error::Session("未指定配置文件".into()))?;
+        let path = self
+            .home()
+            .ok_or_else(|| Error::Session("未指定实例工作区".into()))?
+            .join("settings.toml");
         let text = toml::to_string(&next).map_err(|e| Error::Session(e.to_string()))?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -164,9 +196,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_home_is_per_agent() {
+        assert_eq!(
+            Shiomi::default_home("Sakura").unwrap(),
+            std::env::home_dir().unwrap().join(".shiomi").join("Sakura")
+        );
+        for name in ["", "..", "../other", "one/two"] {
+            assert!(Shiomi::default_home(name).is_err());
+        }
+    }
+
+    #[test]
     fn policies_are_shared_persistent_and_locked_during_flight() {
-        let path = std::env::temp_dir().join(format!("shiomi-policy-{}.toml", std::process::id()));
-        let app = Shiomi::open(path.clone(), vec![]).unwrap();
+        let home = std::env::temp_dir().join(format!("shiomi-policy-{}", std::process::id()));
+        let path = home.join("settings.toml");
+        let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
         let other = app.clone();
         let mut settings = app.settings("ping");
         assert!(settings.enabled);
@@ -179,11 +223,12 @@ mod tests {
         assert!(app.set_settings("ping", settings).is_err());
         drop(active);
         app.set_settings("ping", settings).unwrap();
-        assert_eq!(Shiomi::open(path.clone(), vec![]).unwrap().settings("ping"), settings);
+        assert_eq!(Shiomi::open("Test".into(), home.clone(), vec![]).unwrap().settings("ping"), settings);
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(app.set_settings("ping", ToolSettings::default()).is_err());
         assert_eq!(other.settings("ping"), settings);
         fs::remove_dir(path).unwrap();
+        fs::remove_dir(home).unwrap();
     }
 }

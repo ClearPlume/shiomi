@@ -218,8 +218,10 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
         reply(&server, END);
         next
     });
-    let path = std::env::temp_dir().join(format!("shiomi-tui-{}.toml", std::process::id()));
-    let app = Shiomi::open(path.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
+    let home = std::env::temp_dir().join(format!("shiomi-tui-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let path = home.join("settings.toml");
+    let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
     let mut tui = Tui::new(Session::open(Opened::Live(program()), craft), "test".into());
     press(&mut tui, "/tools".chars().map(Char));
@@ -304,6 +306,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     press(&mut tui, [Char('/'), Enter, Char('e'), Esc, Esc, Up, Char(' ')]);
     assert!(screen(&mut tui).contains("结果"));
     fs::remove_file(path).unwrap();
+    fs::remove_dir(home).unwrap();
 }
 
 #[test]
