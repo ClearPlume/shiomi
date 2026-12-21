@@ -117,7 +117,7 @@ pub struct ToolCall {
     pub description: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ToolResult {
     pub identity: String,
     pub id: Option<String>,

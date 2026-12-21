@@ -23,17 +23,17 @@ impl<F: Fly> OneShot<F> {
         while self.session.busy() {
             let Some(delta) = self.session.next_delta(true)? else { continue };
             let is_reasoning = matches!(delta, Delta::Reasoning(_));
-            if matches!(delta, Delta::Model(_)) {
+            if !matches!(delta, Delta::Text(_) | Delta::Reasoning(_) | Delta::ToolCall { .. }) {
                 continue;
             }
             if thinking.replace(is_reasoning).is_some_and(|prev| prev != is_reasoning) {
                 write!(out, "\n\n")?;
             }
             match delta {
-                Delta::Model(_) => unreachable!(),
                 Delta::Reasoning(text) => write!(out, "\x1b[90m{text}\x1b[0m")?,
                 Delta::Text(text) => write!(out, "{text}")?,
-                Delta::ToolCall { name, .. } => writeln!(out, "[{name}]")?,
+                Delta::ToolCall { call, .. } => writeln!(out, "[{}]", call.name)?,
+                _ => unreachable!(),
             }
             out.flush()?;
         }

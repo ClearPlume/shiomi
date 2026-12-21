@@ -3,7 +3,7 @@ use crate::program::content::{Content, Element};
 use crate::program::launch::Burn;
 use crate::protocol::stream::{Ending, StreamBody};
 use crate::protocol::{Chunk, Piece, PieceKind, Protocol};
-use crate::tool::ToolCall;
+use crate::tool::{ToolCall, ToolResult};
 use std::collections::BTreeMap;
 use std::vec;
 
@@ -12,6 +12,7 @@ pub struct Response<P: Protocol> {
     pending: vec::IntoIter<Delta>,
     model: Option<String>,
     pieces: Vec<Piece>,
+    identities: BTreeMap<usize, String>,
     stop: Option<Ending>,
 }
 
@@ -19,7 +20,11 @@ pub enum Delta {
     Model(String),
     Reasoning(String),
     Text(String),
-    ToolCall { id: Option<String>, name: String },
+    ToolCall { index: usize, call: ToolCall },
+    Arguments { index: usize, fragment: String },
+    Prepared { identity: String, description: String },
+    Started { identity: String, position: usize, total: usize },
+    Finished(ToolResult),
 }
 
 impl<P: Protocol> Response<P> {
@@ -29,11 +34,12 @@ impl<P: Protocol> Response<P> {
             pending: Vec::new().into_iter(),
             model: None,
             pieces: Vec::new(),
+            identities: BTreeMap::new(),
             stop: None,
         }
     }
 
-    pub fn finish(self) -> Result<Burn, Error> {
+    pub fn finish(mut self) -> Result<Burn, Error> {
         let stop = match self.stop {
             Some(Ending::Reason(reason)) => reason,
             Some(Ending::Failed) => return Err(Error::Protocol("cannot finish a failed response".into())),
@@ -45,7 +51,7 @@ impl<P: Protocol> Response<P> {
         }
         let output = groups
             .into_iter()
-            .map(|(index, pieces)| assemble::<P>(index, pieces))
+            .map(|(index, pieces)| assemble(index, pieces, self.identities.remove(&index)))
             .collect::<Result<_, _>>()?;
         Ok(Burn {
             served: self.model,
@@ -56,7 +62,8 @@ impl<P: Protocol> Response<P> {
     }
 }
 
-fn assemble<P: Protocol>(index: usize, pieces: Vec<PieceKind>) -> Result<Element, Error> {
+fn assemble(index: usize, pieces: Vec<PieceKind>, identity: Option<String>) -> Result<Element, Error> {
+    let mut identity = identity;
     let mut content = None;
     let mut echo = None;
     for piece in pieces {
@@ -69,7 +76,7 @@ fn assemble<P: Protocol>(index: usize, pieces: Vec<PieceKind>) -> Result<Element
             }
             (None, PieceKind::ToolCallStart { id, name }) => {
                 content = Some(Content::ToolCall(ToolCall {
-                    identity: P::tool_identify(id.as_ref(), &name),
+                    identity: identity.take().expect("tool start assigned identity"),
                     id,
                     name,
                     description: None,
@@ -128,7 +135,10 @@ impl<P: Protocol> Response<P> {
             }
 
             for piece in pieces {
-                if let Some(delta) = display_delta(&piece.kind) {
+                if let Some(delta) = display_delta::<P>(piece.index, &piece.kind) {
+                    if let Delta::ToolCall { call, .. } = &delta {
+                        self.identities.insert(piece.index, call.identity.clone());
+                    }
                     deltas.push(delta);
                 }
                 self.pieces.push(piece);
@@ -138,16 +148,25 @@ impl<P: Protocol> Response<P> {
     }
 }
 
-fn display_delta(kind: &PieceKind) -> Option<Delta> {
+fn display_delta<P: Protocol>(index: usize, kind: &PieceKind) -> Option<Delta> {
     match kind {
         PieceKind::Reasoning(reasoning) if reasoning.is_empty() => None,
         PieceKind::Reasoning(reasoning) => Some(Delta::Reasoning(reasoning.clone())),
         PieceKind::Text(text) => Some(Delta::Text(text.clone())),
         PieceKind::ToolCallStart { id, name } => Some(Delta::ToolCall {
-            id: id.clone(),
-            name: name.clone(),
+            index,
+            call: ToolCall {
+                identity: P::tool_identify(id.as_ref(), name),
+                id: id.clone(),
+                name: name.clone(),
+                arguments: String::new(),
+                description: None,
+            },
         }),
-        PieceKind::ToolCallDelta(_) => None,
+        PieceKind::ToolCallDelta(fragment) => Some(Delta::Arguments {
+            index,
+            fragment: fragment.clone(),
+        }),
         PieceKind::Echo(_) => None,
     }
 }

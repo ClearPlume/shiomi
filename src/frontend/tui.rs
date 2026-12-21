@@ -1,6 +1,9 @@
 mod event;
 mod hint;
 mod render;
+mod tools;
+use std::collections::HashSet;
+use tools::ToolRow;
 
 use super::session::{Fly, Session};
 use crate::frontend::tui::hint::HintLevel;
@@ -35,6 +38,7 @@ enum Kind {
 }
 
 struct Row {
+    tool: Option<ToolRow>,
     kind: Kind,
     target: Option<Target>,
     content: String,
@@ -56,11 +60,17 @@ pub struct Tui<F> {
     chat_area: Rect,
     hint: Option<(String, HintLevel, Instant)>,
     running: bool,
+    command: Option<String>,
+    tool_index: usize,
+    progress: Option<(usize, usize)>,
 }
 
 enum Mode {
     Insert,
     Select,
+    Tools,
+    Approve,
+    Note(TextArea<'static>),
     Edit(TextArea<'static>),
 }
 
@@ -75,13 +85,17 @@ impl Display for Mode {
         match self {
             Mode::Insert => write!(f, "Insert"),
             Mode::Select => write!(f, "Select"),
+            Mode::Tools => write!(f, "Tools"),
+            Mode::Approve => write!(f, "Approve"),
+            Mode::Note(..) => write!(f, "拒绝附言"),
             Mode::Edit(..) => write!(f, "Edit"),
         }
     }
 }
 
 impl<F: Fly> Tui<F> {
-    pub fn new(session: Session<F>, agent_name: String) -> Self {
+    pub fn new(mut session: Session<F>, agent_name: String) -> Self {
+        session.interactive = true;
         let mut textarea = styled_textarea();
         textarea.set_placeholder_text("Write a message...");
         let mut tui = Self {
@@ -99,6 +113,9 @@ impl<F: Fly> Tui<F> {
             chat_area: Rect::default(),
             hint: None,
             running: true,
+            command: None,
+            tool_index: 0,
+            progress: None,
         };
         tui.rebuild();
         tui
@@ -106,10 +123,19 @@ impl<F: Fly> Tui<F> {
 
     // Rows are disposable. Only the landed trajectory supplies editable addresses.
     fn rebuild(&mut self) {
+        let expanded: HashSet<_> = self
+            .messages
+            .iter()
+            .filter_map(|r| r.tool.as_ref())
+            .filter(|t| t.expanded)
+            .map(|t| t.call.identity.clone())
+            .collect();
         self.messages.clear();
+        self.progress = None;
         for (turn, launch) in self.session.program().launches.iter().enumerate() {
             let timestamp = launch.launched;
             self.messages.push(Row {
+                tool: None,
                 kind: Kind::User,
                 target: Some(Target::Directive(turn)),
                 content: launch.directive.clone(),
@@ -121,9 +147,22 @@ impl<F: Fly> Tui<F> {
                     let (kind, target, content) = match &element.content {
                         Content::Text(text) => (Kind::Text, Some(Target::Text(turn, b, i)), text.clone()),
                         Content::Reasoning(text) => (Kind::Reasoning, None, text.clone()),
-                        Content::ToolCall(call) => (Kind::Tool, None, call.name.clone()),
+                        Content::ToolCall(call) => {
+                            let mut tool = ToolRow::new(call.clone(), None);
+                            tool.result = burn.results.iter().find(|r| r.identity == call.identity).cloned();
+                            tool.expanded = expanded.contains(&call.identity);
+                            self.messages.push(Row {
+                                kind: Kind::Tool,
+                                target: None,
+                                content: call.name.clone(),
+                                timestamp,
+                                tool: Some(tool),
+                            });
+                            continue;
+                        }
                     };
                     self.messages.push(Row {
+                        tool: None,
                         kind,
                         target,
                         content,
@@ -134,12 +173,19 @@ impl<F: Fly> Tui<F> {
             if let Some((landing, _)) = &launch.landing {
                 let (kind, content) = match landing {
                     Landing::Stop => continue,
+                    Landing::Length
+                        if launch.trajectory.len() == shiomi::flight::MAX_BURNS
+                            && launch.trajectory.last().is_some_and(|b| !b.results.is_empty()) =>
+                    {
+                        (Kind::Status, "本轮执行已达上限（20 步），等待下一步指示。".into())
+                    }
                     Landing::Length => (Kind::Status, "达到长度限制".into()),
                     Landing::ContentFilter => (Kind::Status, "内容被过滤".into()),
                     Landing::Aborted => (Kind::Status, "响应已中止".into()),
                     Landing::Failed(reason) => (Kind::Failure, format!("✗ {reason}")),
                 };
                 self.messages.push(Row {
+                    tool: None,
                     kind,
                     target: None,
                     content,
@@ -155,12 +201,60 @@ impl<F: Fly> Tui<F> {
             Delta::Model(_) => return,
             Delta::Reasoning(s) => (Kind::Reasoning, s),
             Delta::Text(s) => (Kind::Text, s),
-            Delta::ToolCall { name, .. } => (Kind::Tool, name),
+            Delta::ToolCall { index, call } => {
+                self.messages.push(Row {
+                    kind: Kind::Tool,
+                    content: call.name.clone(),
+                    target: None,
+                    timestamp: Local::now(),
+                    tool: Some(ToolRow::new(call, Some(index))),
+                });
+                return;
+            }
+            Delta::Arguments { index, fragment } => {
+                if let Some(t) = self
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .filter_map(|r| r.tool.as_mut())
+                    .find(|t| t.index == Some(index))
+                {
+                    t.call.arguments.push_str(&fragment);
+                }
+                return;
+            }
+            Delta::Prepared { identity, description } => {
+                if let Some(t) = self.tool_mut(&identity) {
+                    t.index = None;
+                    t.call.description = Some(description);
+                }
+                return;
+            }
+            Delta::Started { identity, position, total } => {
+                self.progress = Some((position, total));
+                if let Some(t) = self.tool_mut(&identity) {
+                    t.running = true;
+                }
+                return;
+            }
+            Delta::Finished(result) => {
+                if let Some(t) = self.tool_mut(&result.identity) {
+                    let running = t.running;
+                    t.index = None;
+                    t.running = false;
+                    t.result = Some(result);
+                    if running {
+                        self.progress = None;
+                    }
+                }
+                return;
+            }
         };
-        if let Some(last) = self.messages.last_mut().filter(|r| r.kind == kind && kind != Kind::Tool) {
+        if let Some(last) = self.messages.last_mut().filter(|r| r.kind == kind) {
             last.content.push_str(&content);
         } else {
             self.messages.push(Row {
+                tool: None,
                 kind,
                 content,
                 target: None,
@@ -217,6 +311,10 @@ impl<F: Fly> Tui<F> {
     }
 
     fn message_to_lines<'a>(&'a self, message: &'a Row, is_selected: bool, is_last: bool) -> Vec<Line<'a>> {
+        let selected = is_selected && matches!(self.mode, Mode::Select | Mode::Approve | Mode::Note(_));
+        if let Some(tool) = &message.tool {
+            return tool.lines(selected, self.chat_area.width, self.session.batch());
+        }
         // 初始化
         let mut lines = Vec::new();
         let label = match message.kind {
@@ -230,22 +328,14 @@ impl<F: Fly> Tui<F> {
 
         // 对话头
         lines.push(Line::from(vec![
-            if self.mode == Mode::Select && is_selected {
-                "▎ ".light_blue()
-            } else {
-                "  ".light_blue()
-            },
+            if selected { "▎ ".light_blue() } else { "  ".light_blue() },
             label,
             " / ".into(),
             timestamp.cyan(),
         ]));
 
         // 正文
-        let prefix = if self.mode == Mode::Select && is_selected {
-            "▎>".light_blue()
-        } else {
-            "  ".light_blue()
-        };
+        let prefix = if selected { "▎>".light_blue() } else { "  ".light_blue() };
         if message.kind == Kind::Reasoning {
             lines.extend(prefixed(&message.content, vec![prefix, "| ".into()]).map(|line| line.dark_gray()));
         } else if message.kind == Kind::Failure {
@@ -253,11 +343,7 @@ impl<F: Fly> Tui<F> {
         } else {
             lines.extend(prefixed(&message.content, vec![prefix]));
         }
-        if is_last {
-            if self.session.busy() {
-                lines.push(Line::from(format!("  {} is talking...", self.agent_name).gray()));
-            }
-        } else {
+        if !is_last {
             lines.push(Line::default());
         }
 

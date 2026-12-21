@@ -1,5 +1,4 @@
-use super::relay::Approval;
-use super::relay::{Event, Flight, Relay};
+use super::relay::{Approval, Event, Flight, Relay};
 use shiomi::app::{Policy, Shiomi, approval::Batch};
 use shiomi::error::Error;
 use shiomi::flight::Pilot;
@@ -22,9 +21,7 @@ pub struct Session<F> {
 }
 
 pub trait Fly: Send + Sync + 'static {
-    fn app(&self) -> Shiomi {
-        Shiomi::default()
-    }
+    fn app(&self) -> Shiomi;
     fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error>;
 }
 

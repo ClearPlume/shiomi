@@ -187,6 +187,12 @@ fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bo
             };
         if let Ok(ready) = &result {
             call.description = Some(ready.description.clone());
+            pilot.telemetry(Delta::Prepared {
+                identity: call.identity.clone(),
+                description: ready.description.clone(),
+            });
+        } else if let Err(reason) = &result {
+            pilot.telemetry(Delta::Finished(ToolResult::new(call, reason.clone())));
         }
         items.push(Review {
             call: call.clone(),
@@ -212,18 +218,42 @@ fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bo
         Ok(None) => (vec![].into_iter(), Ok(false)),
         Err(e) => (vec![].into_iter(), Err(e)),
     };
+    // Publish refusals before a slow earlier call can block the worker. Reserve
+    // each approved result in output order, defaulting to Aborted until started.
+    let mut approved = Vec::new();
     for (call, ready) in prepared {
-        let (outcome, description) = match ready {
-            Err(reason) => (reason, None),
+        let outcome = match ready {
+            Err(reason) => reason,
             Ok(ready) => match verdicts.next() {
-                None => (Outcome::Aborted, None),
-                Some(Verdict::Allow(_)) if pilot.aborted() => (Outcome::Aborted, None),
-                Some(v) => ready.resolve(v),
+                Some(Verdict::Allow(grant)) => {
+                    approved.push((burn.results.len(), ready, grant));
+                    Outcome::Aborted
+                }
+                Some(Verdict::Deny(note)) => {
+                    let outcome = Outcome::Denied(note);
+                    pilot.telemetry(Delta::Finished(ToolResult::new(call, outcome.clone())));
+                    outcome
+                }
+                None => {
+                    pilot.telemetry(Delta::Finished(ToolResult::new(call, Outcome::Aborted)));
+                    Outcome::Aborted
+                }
             },
         };
-        let mut result = ToolResult::new(call, outcome);
-        result.description = description;
-        burn.results.push(result);
+        burn.results.push(ToolResult::new(call, outcome));
+    }
+    let total = approved.len();
+    for (i, (slot, ready, grant)) in approved.into_iter().enumerate() {
+        let result = &mut burn.results[slot];
+        if !pilot.aborted() {
+            pilot.telemetry(Delta::Started {
+                identity: result.identity.clone(),
+                position: i + 1,
+                total,
+            });
+            (result.outcome, result.description) = ready.resolve(Verdict::Allow(grant));
+        }
+        pilot.telemetry(Delta::Finished(result.clone()));
     }
     status
 }

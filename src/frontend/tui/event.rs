@@ -19,10 +19,10 @@ impl<F: Fly> Tui<F> {
             }
         }
         self.poll_flight();
-        if let Some((_, _, created)) = &self.hint {
-            if created.elapsed() > Duration::from_secs(5) {
-                self.hint = None;
-            }
+        if let Some((_, _, created)) = &self.hint
+            && created.elapsed() > Duration::from_secs(5)
+        {
+            self.hint = None;
         }
 
         Ok(())
@@ -31,9 +31,16 @@ impl<F: Fly> Tui<F> {
     pub(super) fn key(&mut self, key: KeyEvent) {
         if self.session.busy() && key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g') {
             self.session.abort();
+            if matches!(self.mode, Mode::Approve | Mode::Note(_)) {
+                self.mode = Mode::Insert;
+            }
             return;
         }
         match self.mode {
+            Mode::Tools => self.manage(key),
+            Mode::Approve => self.approve(key),
+            Mode::Note(_) => self.edit_mode(key),
+            Mode::Insert if self.command.is_some() => self.command_key(key),
             Mode::Insert => self.insert_mode(key),
             Mode::Select => self.select_mode(key),
             Mode::Edit(..) => self.edit_mode(key),
@@ -60,11 +67,50 @@ impl<F: Fly> Tui<F> {
             }
         }
         if !self.session.busy() {
+            let selected = self.selected;
             self.rebuild();
+            if self.mode != Mode::Insert {
+                self.selected = selected.min(self.messages.len().saturating_sub(1));
+            }
             changed = true;
         }
         if changed {
-            self.bottom();
+            if self.mode == Mode::Insert {
+                self.bottom();
+            } else {
+                self.recalculate_offsets();
+                self.scroll_offset = self.scroll_offset.min(self.messages_height.saturating_sub(self.chat_area.height));
+            }
+        }
+        self.enter_approval();
+    }
+
+    fn command_key(&mut self, key: KeyEvent) {
+        let mut command = self.command.take().unwrap();
+        match key.code {
+            KeyCode::Esc => return,
+            KeyCode::Enter | KeyCode::Tab => {
+                self.hint = None;
+                self.mode = Mode::Tools;
+                return;
+            }
+            KeyCode::Backspace => {
+                command.pop();
+                if command.is_empty() {
+                    return;
+                }
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => command.push(c),
+            _ => {
+                self.textarea.insert_str(command);
+                self.insert_mode(key);
+                return;
+            }
+        }
+        if "/tools".starts_with(&command) {
+            self.command = Some(command);
+        } else {
+            self.textarea.insert_str(command);
         }
     }
 
@@ -75,6 +121,7 @@ impl<F: Fly> Tui<F> {
             };
         } else {
             match key_event.code {
+                KeyCode::Char('/') if self.textarea.cursor().1 == 0 => self.command = Some("/".into()),
                 KeyCode::Esc => {
                     self.mode = Mode::Select;
                     self.selected = self.messages.len().saturating_sub(1);
@@ -83,7 +130,11 @@ impl<F: Fly> Tui<F> {
                     self.textarea.input(key_event);
                 }
                 KeyCode::Enter => {
-                    if self.chat(self.textarea.lines().join("\n"), None) {
+                    if self.textarea.lines() == ["/tools"] {
+                        self.textarea.clear();
+                        self.mode = Mode::Tools;
+                        self.hint = None;
+                    } else if self.chat(self.textarea.lines().join("\n"), None) {
                         self.textarea.clear();
                     }
                 }
@@ -94,7 +145,14 @@ impl<F: Fly> Tui<F> {
         }
     }
 
-    fn select_mode(&mut self, key_event: KeyEvent) {
+    pub(super) fn reveal(&mut self) {
+        self.recalculate_offsets();
+        let Some(&top) = self.offsets.get(self.selected) else { return };
+        let end = self.offsets.get(self.selected + 1).copied().unwrap_or(self.messages_height);
+        self.scroll_offset = self.scroll_offset.max(end.saturating_sub(self.chat_area.height)).min(top);
+    }
+
+    pub(super) fn select_mode(&mut self, key_event: KeyEvent) {
         if key_event.modifiers.contains(KeyModifiers::CONTROL) {
             match key_event.code {
                 KeyCode::Up => {
@@ -133,38 +191,19 @@ impl<F: Fly> Tui<F> {
                         self.hint("只能编辑用户输入或模型正文", HintLevel::Info);
                     }
                 }
-                KeyCode::Up => {
-                    if !self.messages.is_empty() {
-                        self.selected = self.selected.saturating_sub(1);
-                        let selected_top = self.offsets[self.selected];
-                        if selected_top < self.scroll_offset {
-                            self.scroll_offset = selected_top;
-                        }
+                KeyCode::Char(' ') => {
+                    if let Some(tool) = self.messages.get_mut(self.selected).and_then(|r| r.tool.as_mut()) {
+                        tool.expanded = !tool.expanded;
+                        self.reveal();
                     }
                 }
-                KeyCode::Down => {
-                    if !self.messages.is_empty() {
-                        let last = self.messages.len().saturating_sub(1);
-                        self.selected = (self.selected + 1).min(last);
-
-                        let selected_bottom = if self.selected + 1 < self.offsets.len() {
-                            self.offsets[self.selected + 1]
-                        } else {
-                            self.messages_height
-                        };
-                        let visible_bottom = self.scroll_offset.saturating_add(self.chat_area.height);
-
-                        let selected_top = self.offsets[self.selected];
-                        let selected_height = selected_bottom - selected_top;
-
-                        if selected_height > self.chat_area.height {
-                            self.scroll_offset = selected_top;
-                        } else if selected_bottom > visible_bottom {
-                            self.scroll_offset = selected_bottom
-                                .saturating_sub(self.chat_area.height)
-                                .min(self.messages_height.saturating_sub(self.chat_area.height));
-                        }
-                    }
+                KeyCode::Up | KeyCode::Down => {
+                    self.selected = if key_event.code == KeyCode::Up {
+                        self.selected.saturating_sub(1)
+                    } else {
+                        (self.selected + 1).min(self.messages.len().saturating_sub(1))
+                    };
+                    self.reveal();
                 }
                 KeyCode::Home => {
                     self.selected = 0;
@@ -180,7 +219,8 @@ impl<F: Fly> Tui<F> {
     }
 
     fn edit_mode(&mut self, key_event: KeyEvent) {
-        let Mode::Edit(ref mut editing) = self.mode else {
+        let note = matches!(self.mode, Mode::Note(_));
+        let (Mode::Edit(ref mut editing) | Mode::Note(ref mut editing)) = self.mode else {
             return;
         };
 
@@ -190,12 +230,16 @@ impl<F: Fly> Tui<F> {
             };
         } else {
             match key_event.code {
-                KeyCode::Esc => self.mode = Mode::Select,
+                KeyCode::Esc => self.mode = if note { Mode::Approve } else { Mode::Select },
                 KeyCode::Enter if key_event.modifiers.contains(KeyModifiers::SHIFT) => {
                     editing.input(key_event);
                 }
                 KeyCode::Enter => {
                     let content = editing.lines().join("\n");
+                    if note {
+                        self.save_note(content);
+                        return;
+                    }
                     if content.is_empty() {
                         return;
                     }
@@ -235,6 +279,7 @@ impl<F: Fly> Tui<F> {
         self.rebuild();
         self.selected = self.messages.len();
         self.messages.push(Row {
+            tool: None,
             kind: Kind::User,
             target: None,
             content,

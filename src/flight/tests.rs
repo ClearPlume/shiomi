@@ -104,8 +104,10 @@ fn five_chunks_separate_display_from_history() {
     let pilot = Recorder::default();
     let launch = single(launch(), Ok(response("think signed both open close stop")), &pilot).unwrap();
     assert!(matches!(&pilot.events.borrow()[..],
-        [Delta::Model(m), Delta::Reasoning(a), Delta::Reasoning(b), Delta::Text(t), Delta::ToolCall { id: Some(id), name }]
-        if m == "served" && a == "需要先" && b == "读取文件" && t == "我来检查。" && id == "a" && name == "read_file"));
+        [Delta::Model(m), Delta::Reasoning(a), Delta::Reasoning(b), Delta::Text(t), Delta::ToolCall { index:2,call },
+        Delta::Arguments{index:2,fragment:a1},Delta::Arguments{index:2,fragment:a2},Delta::Finished(result)]
+        if m == "served" && a == "需要先" && b == "读取文件" && t == "我来检查。" && call.id.as_deref()==Some("a") && call.name == "read_file"
+        && format!("{a1}{a2}")==r#"{"path":"a.txt"}"# && result.identity==call.identity && matches!(result.outcome,Outcome::Unresolved)));
     let burn = &launch.trajectory[0];
     assert_eq!(burn.served.as_deref(), Some("served"));
     assert_eq!(burn.output.len(), 3);
@@ -256,7 +258,7 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
             Ok("done".into())
         }
     }
-    struct Reviewer(Log, usize);
+    struct Reviewer(Log, usize, RefCell<Vec<String>>);
     impl Pilot for Reviewer {
         fn approve(&self, mut batch: Batch) -> Result<Option<Vec<Verdict>>, Error> {
             assert_eq!(batch.items.len(), 3);
@@ -269,7 +271,14 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
             }
             Ok(batch.verdicts())
         }
-        fn telemetry(&self, _: Delta) {}
+        fn telemetry(&self, delta: Delta) {
+            let event = match delta {
+                Delta::Started { identity, position, total } => format!("{identity} {position}/{total}"),
+                Delta::Finished(result) => format!("{} done", result.identity),
+                _ => return,
+            };
+            self.2.borrow_mut().push(event);
+        }
         fn aborted(&self) -> bool {
             self.1 == 1 && !self.0.lock().unwrap().is_empty()
         }
@@ -281,7 +290,8 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
             vec![RegisteredTool::new(Read(log.clone()))],
         )
         .unwrap();
-        let turn = run_launch(&app, launch(), &Reviewer(log.clone(), mode), |l| {
+        let reviewer = Reviewer(log.clone(), mode, RefCell::default());
+        let turn = run_launch(&app, launch(), &reviewer, |l| {
             Ok(response(if l.trajectory.is_empty() {
                 "both open close other third stop"
             } else {
@@ -294,6 +304,15 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
         let results = &turn.trajectory[0].results;
         assert_eq!(results.len(), 3);
         assert_eq!(log.lock().unwrap().len(), mode);
+        let mut events = vec!["local-a done", "local-b done", "local-c done"];
+        if mode > 0 {
+            events.swap(0, 1);
+            events.insert(1, "local-a 1/2");
+        }
+        if mode == 2 {
+            events.insert(3, "local-c 2/2");
+        }
+        assert_eq!(*reviewer.2.borrow(), events);
         if mode == 0 {
             assert!(results.iter().all(|r| matches!(r.outcome, Outcome::Aborted)));
         } else {

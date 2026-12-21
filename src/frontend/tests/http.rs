@@ -33,7 +33,7 @@ impl<V: Provider, M: ModelFor<V>> ModelFor<LocalProvider<V>> for LocalModel<M> {
     }
 }
 
-fn reply(listener: &TcpListener, data: &str) -> Value {
+pub(in crate::frontend) fn reply(listener: &TcpListener, data: &str) -> Value {
     let (mut socket, _) = listener.accept().unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut reader = BufReader::new(&socket);
@@ -73,9 +73,8 @@ where
     session.send("问题".into(), None).unwrap();
     let mut visible = String::new();
     while session.busy() {
-        match session.next_delta(true).unwrap() {
-            Some(Delta::Text(t) | Delta::Reasoning(t)) => visible.push_str(&t),
-            _ => {}
+        if let Some(Delta::Text(t) | Delta::Reasoning(t)) = session.next_delta(true).unwrap() {
+            visible.push_str(&t);
         }
     }
     let first = &session.program().launches[0];

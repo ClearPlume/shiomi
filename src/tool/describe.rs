@@ -23,7 +23,7 @@ pub enum ArgumentValue {
 
 const MAX_CHARS: usize = 100;
 
-pub(super) fn summary(text: &str) -> String {
+pub fn summary(text: &str) -> String {
     let mut chars = text.chars();
     let mut line: String = chars.by_ref().take(MAX_CHARS).map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
     if chars.next().is_some() {

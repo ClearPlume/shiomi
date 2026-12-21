@@ -17,12 +17,18 @@ impl<F: Fly> Tui<F> {
         ]));
         if self.chat_area != chat_area {
             self.chat_area = chat_area;
-            self.bottom();
+            if self.mode == Mode::Insert {
+                self.bottom();
+            } else {
+                self.reveal();
+            }
         }
 
         self.render_title(frame, title_area);
 
-        if let Mode::Edit(..) = self.mode {
+        if self.mode == Mode::Tools {
+            self.render_tools(frame, chat_area.union(input_area));
+        } else if let Mode::Edit(..) = self.mode {
             self.edit_chat(
                 frame,
                 Rect::new(chat_area.x, chat_area.y, chat_area.width, chat_area.height + input_area.height),
@@ -38,7 +44,28 @@ impl<F: Fly> Tui<F> {
     fn render_title(&self, frame: &mut Frame, area: Rect) {
         let app_name = Line::from(vec!["Shiomi".blue().bold(), " ".into(), "—".gray(), " ".into(), "潮見".gray()]);
 
-        let mode = self.mode.to_string();
+        let state = if self.session.aborted() {
+            "正在中止".into()
+        } else if let Some(batch) = self.session.batch() {
+            let count = batch.items.iter().filter(|i| batch.pending(i)).count();
+            if count == 0 {
+                "等待提交".into()
+            } else {
+                format!("待审批 {count}")
+            }
+        } else if let Some((pos, total)) = self.progress {
+            format!("执行中 {pos}/{total}")
+        } else if self.session.busy() {
+            "生成中".into()
+        } else {
+            String::new()
+        };
+        let lock = if self.mode == Mode::Tools && (self.session.busy() || self.session.read_only()) {
+            " 只读"
+        } else {
+            ""
+        };
+        let mode = format!("{}{lock} {state}", self.mode).trim_end().to_owned();
         let mode = Line::from(vec!["[".into(), mode.cyan().bold(), "]".into()]);
 
         let model_info = Line::from(vec![
@@ -49,7 +76,13 @@ impl<F: Fly> Tui<F> {
             self.session.program().binding.provider.as_str().gray(),
         ]);
 
-        let title = Block::new().title(app_name).title(mode).title(model_info.right_aligned());
+        let title = if app_name.width() + mode.width() + model_info.width() + 2 <= usize::from(area.width) {
+            Block::new().title(app_name).title(mode).title(model_info.right_aligned())
+        } else if mode.width() + model_info.width() < usize::from(area.width) {
+            Block::new().title(mode).title(model_info.right_aligned())
+        } else {
+            Block::new().title(mode)
+        };
 
         frame.render_widget(title, area);
     }
@@ -78,6 +111,16 @@ impl<F: Fly> Tui<F> {
     }
 
     fn render_input(&mut self, frame: &mut Frame, area: Rect) {
+        if let Mode::Note(editor) = &self.mode {
+            frame.render_widget(editor, area);
+            return;
+        }
+        if self.mode == Mode::Insert
+            && let Some(command) = &self.command
+        {
+            frame.render_widget(Paragraph::new(format!("{command}\n› /tools  工具管理")).block(Block::bordered()), area);
+            return;
+        }
         if let Some((message, level, _)) = &self.hint {
             let block = Block::new().borders(Borders::ALL).title_bottom(message.clone());
 
@@ -91,7 +134,15 @@ impl<F: Fly> Tui<F> {
             self.textarea.set_block(Block::new().borders(Borders::ALL));
         }
 
-        frame.render_widget(&self.textarea, area);
+        if self.mode == Mode::Approve {
+            let message = self
+                .hint
+                .as_ref()
+                .map_or("Tab / Shift+Tab 切换调用 · ↑↓ 浏览 · Ctrl+↑↓ 滚动 · Space 展开", |h| h.0.as_str());
+            frame.render_widget(Paragraph::new(message).block(Block::bordered().title("批量审批")), area);
+        } else {
+            frame.render_widget(&self.textarea, area);
+        }
     }
 
     fn render_status(&self, frame: &mut Frame, area: Rect) {
@@ -99,19 +150,32 @@ impl<F: Fly> Tui<F> {
         let tokens = self.estimate_tokens();
 
         let hotkey = match self.mode {
-            _ if self.session.busy() => "Ctrl+G: abort",
-            _ if self.session.read_only() => "Read only · Esc: select · q: quit",
-            Mode::Insert => "Esc: [Select] · Enter: send · Shift-Enter: newline",
-            Mode::Select => "i: [Insert] · Enter: edit message · r: retry · ↑↓: select · Ctrl+↑↓: scroll · q: quit",
+            Mode::Tools if self.session.busy() => "Esc 返回 · ↑↓ 浏览 · Ctrl+G 中止",
+            Mode::Tools if self.session.read_only() => "Esc 返回 · ↑↓ 浏览",
+            Mode::Tools => "Esc 返回 · ↑↓ 选择 · e 启用/禁用 · g 全局策略 · s 会话策略",
+            Mode::Approve => "1 允许 2 拒绝 0 清除 n 附言 p 会话策略 Enter 提交 Ctrl+G 中止",
+            Mode::Note(_) => "Enter 保存附言 · Esc 取消 · Shift+Enter 换行 · Ctrl+G 中止",
+            Mode::Insert if self.command.is_some() => "Enter 打开 · Esc 取消",
+            Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools 工具管理",
+            Mode::Select if self.session.busy() => "Ctrl+G 中止 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
+            _ if self.session.read_only() => "Read only · Esc: select · Space: expand · q: quit",
+            Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · /tools 工具管理",
+            Mode::Select => "i 输入 · Enter 编辑 · r 重试 · Space 展开 · ↑↓ 选择 · Ctrl+↑↓ 滚动 · q 退出",
             Mode::Edit(..) => "Esc: [Cancel] · Enter: save · Shift-Enter: newline",
         };
 
         let statistics = match self.mode {
+            Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
             Mode::Insert => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
             Mode::Select => Line::from(format!("{} / {messages}", if messages == 0 { 0 } else { self.selected + 1 },)).gray(),
             Mode::Edit(..) => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
         };
 
+        let statistics = if statistics.width() + Line::from(hotkey).width() + 1 > area.width as usize {
+            Line::default()
+        } else {
+            statistics
+        };
         let status = Block::new()
             .title(Line::from(hotkey).gray().left_aligned())
             .title(statistics.right_aligned());

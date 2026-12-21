@@ -1,5 +1,5 @@
 use super::*;
-use crate::frontend::tests::{Mock, program, session};
+use crate::frontend::tests::{program, session};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -8,7 +8,7 @@ use ratatui::{
 use shiomi::store::Opened;
 use std::time::Duration;
 
-fn settle(tui: &mut Tui<Mock>) {
+fn settle(tui: &mut Tui<impl Fly>) {
     let start = Instant::now();
     while tui.session.busy() {
         assert!(start.elapsed() < Duration::from_secs(3));
@@ -130,4 +130,211 @@ fn failed_request_shows_agent_without_creating_an_answer() {
     let (seen, question) = rx.try_recv().unwrap();
     assert_eq!(question, "下一问");
     assert!(!seen.to_string().contains("402"));
+}
+
+fn press(tui: &mut Tui<impl Fly>, keys: impl IntoIterator<Item = ratatui::crossterm::event::KeyCode>) {
+    for key in keys {
+        tui.key(KeyEvent::new(key, KeyModifiers::NONE));
+    }
+}
+
+fn screen(tui: &mut Tui<impl Fly>) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(96, 24)).unwrap();
+    terminal.draw(|f| tui.render(f)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect::<String>()
+        .replace(' ', "")
+}
+
+fn wait_for_batch(tui: &mut Tui<impl Fly>) {
+    let start = Instant::now();
+    while tui.session.batch().is_none() {
+        tui.poll_flight();
+        assert!(tui.session.busy() && start.elapsed() < Duration::from_secs(4), "{}", screen(tui));
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn tools_and_approval_round_trip_through_messages() {
+    use crate::frontend::tests::http::reply;
+    use shiomi::{
+        app::{Policy, Shiomi, approval::Choice},
+        flight::Craft,
+        protocol::{Serves, messages::Messages},
+        provider::{ModelFor, Provider},
+        request::Reasoning,
+        tool::{Grant, Outcome, RegisteredTool, get_time::GetTime},
+    };
+    use std::{
+        fs,
+        net::{SocketAddr, TcpListener},
+        sync::OnceLock,
+    };
+    static ENDPOINT: OnceLock<SocketAddr> = OnceLock::new();
+    struct Local;
+    impl Provider for Local {
+        const NAME: &'static str = "local";
+        const KEY_ENV: &'static str = "";
+        fn key(&self) -> Result<String, Error> {
+            Ok("local".into())
+        }
+    }
+    impl Serves<Messages> for Local {
+        type Reasoning = <shiomi::provider::deepseek::DS as Serves<Messages>>::Reasoning;
+        fn url(_: &str) -> String {
+            format!("http://{}/", ENDPOINT.get().unwrap())
+        }
+    }
+    impl ModelFor<Local> for Local {
+        fn name(&self) -> &'static str {
+            "local"
+        }
+    }
+
+    const CALLS: &str = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"get_time","input":{}}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"get_time","input":{}}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"c","name":"get_time","input":{}}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"d","name":"missing","input":{}}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+"#;
+    const END: &str = r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+"#;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    ENDPOINT.set(server.local_addr().unwrap()).unwrap();
+    let worker = std::thread::spawn(move || {
+        reply(&server, CALLS);
+        reply(&server, CALLS);
+        let next = reply(&server, &CALLS.replace("\"id\":\"", "\"id\":\"next-"));
+        reply(&server, END);
+        next
+    });
+    let path = std::env::temp_dir().join(format!("shiomi-tui-{}.toml", std::process::id()));
+    let app = Shiomi::open(path.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
+    let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
+    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft), "test".into());
+    press(&mut tui, "/tools".chars().map(Char));
+    assert!(screen(&mut tui).contains("/tools"));
+    fs::create_dir(&path).unwrap();
+    press(&mut tui, [Enter, Char('e')]);
+    assert!(matches!(tui.hint, Some((_, HintLevel::Error, _))));
+    assert!(app.settings("get_time").enabled);
+    fs::remove_dir(&path).unwrap();
+    press(&mut tui, [Char('e'), Char('g'), Char('s')]);
+    assert!(app.specs().is_empty());
+    assert!(screen(&mut tui).contains(">get_time[]允许询问"));
+    press(&mut tui, [Char('e'), Esc]);
+    assert_eq!(app.specs().len(), 1);
+    let saved = fs::read(&path).unwrap();
+    press(&mut tui, [Char('x'), Enter, Char('草'), Home, Char('/'), Enter]);
+    wait_for_batch(&mut tui);
+    assert!(tui.mode == Mode::Tools);
+    let view = screen(&mut tui);
+    assert!(view.contains("只读") && view.contains("待审批3"), "{view}");
+    press(&mut tui, [Char('s'), Char('g'), Char('e'), Esc]);
+    assert!(tui.mode == Mode::Approve);
+    assert_eq!(tui.selected, 1);
+    assert_eq!(tui.textarea.lines(), ["草"]);
+    assert_eq!(tui.session.overrides["get_time"], Policy::Ask);
+    press(&mut tui, [Char('2'), Char('p'), Char('p')]);
+    assert!(tui.session.batch().unwrap().overrides.is_empty());
+    assert!(screen(&mut tui).contains("继承全局允许·自动允许"));
+    tui.key(KeyEvent::new(Char('g'), KeyModifiers::CONTROL));
+    settle(&mut tui);
+    assert_eq!(tui.session.overrides["get_time"], Policy::Ask);
+    let aborted = &tui.session.program().launches[0];
+    assert!(matches!(aborted.landing, Some((Landing::Aborted, _))));
+    let results = &aborted.trajectory[0].results;
+    assert!(results[..3].iter().all(|r| matches!(r.outcome, Outcome::Aborted)));
+    assert!(matches!(results[3].outcome, Outcome::Unresolved));
+
+    press(&mut tui, [Enter]);
+    wait_for_batch(&mut tui);
+    let first = tui.selected;
+    press(&mut tui, [Enter, BackTab, Char('1')]);
+    assert_eq!(tui.selected, first);
+    press(&mut tui, [Tab, Char('2')]);
+    assert_eq!(tui.selected, first);
+    press(&mut tui, [Tab, Char('n')]);
+    assert!(matches!(&tui.mode,Mode::Note(e) if !e.lines()[0].is_empty()));
+    tui.key(KeyEvent::new(Char('a'), KeyModifiers::CONTROL));
+    press(&mut tui, [Backspace, Enter]);
+    assert!(matches!(tui.session.batch().unwrap().items[1].choice, Some(Choice::Deny(None))));
+    press(
+        &mut tui,
+        [
+            Char('n'),
+            Char('否'),
+            Enter,
+            BackTab,
+            Char('1'),
+            Char('0'),
+            Char('p'),
+            Char('p'),
+            Char(' '),
+        ],
+    );
+    assert!(tui.session.batch().unwrap().verdicts().is_some());
+    assert!(screen(&mut tui).contains("参数{}"));
+    assert_eq!(tui.session.program().launches.len(), 1);
+    press(&mut tui, [Enter]);
+    settle(&mut tui);
+    assert!(tui.session.overrides.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    let trajectory = &tui.session.program().launches[1].trajectory;
+    assert_eq!(trajectory.len(), 3);
+    let results = &trajectory[0].results;
+    assert!(matches!(results[0].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
+    assert!(matches!(&results[1].outcome,Outcome::Denied(Some(n)) if n=="否"));
+    assert!(matches!(results[2].outcome, Outcome::Executed { grant: Grant::Asked, .. }));
+    assert!(matches!(trajectory[1].results[2].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
+    let request = worker.join().unwrap();
+    let feedback = request["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(feedback["content"][1]["tool_use_id"], "b");
+    assert!(feedback["content"][1]["content"].as_str().unwrap().contains("否"));
+    press(&mut tui, [Char('/'), Enter, Char('e'), Esc, Esc, Up, Char(' ')]);
+    assert!(screen(&mut tui).contains("结果"));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn partial_arguments_are_indexed_and_browsing_stays_put() {
+    let (s, _) = session(Opened::Live(program()));
+    let mut tui = Tui::new(s, "test".into());
+    screen(&mut tui);
+    for index in [3, 7] {
+        tui.preview(Delta::ToolCall {
+            index,
+            call: shiomi::tool::ToolCall {
+                identity: index.to_string(),
+                name: "read".into(),
+                id: None,
+                arguments: String::new(),
+                description: None,
+            },
+        });
+    }
+    tui.preview(Delta::Arguments {
+        index: 3,
+        fragment: "partial".into(),
+    });
+    tui.bottom();
+    press(&mut tui, [Esc, Home, Char(' ')]);
+    assert!(screen(&mut tui).contains("参数partial"));
+    assert!(tui.messages[1].tool.as_ref().unwrap().call.arguments.is_empty());
+    tui.preview(Delta::Started {
+        identity: "7".into(),
+        position: 1,
+        total: 2,
+    });
+    assert!(screen(&mut tui).contains("执行中1/2"));
 }

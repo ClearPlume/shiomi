@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 pub(super) struct Mock(Sender<(Value, String)>);
 
 impl Fly for Mock {
+    fn app(&self) -> shiomi::app::Shiomi {
+        Default::default()
+    }
     fn fly<T: Pilot>(&self, program: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
         self.0.send((json!(program.launches), directive.clone())).unwrap();
         let mut launch = launch(&directive);
@@ -298,4 +301,44 @@ fn editing_keeps_adjacent_reasoning_and_signatures_in_the_next_request() {
     );
 }
 
-mod http;
+pub(super) mod http;
+
+// A relay blocked in recv() cannot observe the abort flag until its sender is dropped.
+#[test]
+fn dropping_an_interactive_session_wakes_the_reviewer() {
+    use shiomi::app::{
+        Shiomi,
+        approval::{Batch, Review},
+    };
+    struct Waiting(Sender<()>);
+    impl Fly for Waiting {
+        fn app(&self) -> Shiomi {
+            Shiomi::default()
+        }
+        fn fly<T: Pilot>(&self, _: &Program, directive: String, pilot: &T) -> Result<Launch, Error> {
+            let item = Review {
+                call: ToolCall {
+                    identity: "a".into(),
+                    id: None,
+                    name: "ping".into(),
+                    arguments: "{}".into(),
+                    description: None,
+                },
+                failure: None,
+                choice: None,
+            };
+            assert!(pilot.approve(Batch::new(self.app(), vec![item]))?.is_none());
+            assert!(pilot.aborted());
+            self.0.send(()).unwrap();
+            Ok(launch(&directive).land(Landing::Aborted))
+        }
+    }
+    let (tx, rx) = mpsc::channel();
+    let mut session = Session::open(Opened::Live(program()), Waiting(tx));
+    session.interactive = true;
+    session.send("test".into(), None).unwrap();
+    session.next_delta(true).unwrap();
+    assert!(session.batch().is_some());
+    drop(session);
+    rx.recv_timeout(Duration::from_secs(3)).unwrap();
+}
