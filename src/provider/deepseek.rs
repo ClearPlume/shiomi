@@ -9,15 +9,19 @@ use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
 use serde::Serialize;
 
-#[derive(Clone, Copy)]
-pub struct DS;
+#[derive(Clone, Default)]
+pub struct DS(pub super::Credentials);
 
 impl Provider for DS {
     const NAME: &'static str = "DeepSeek";
     const KEY_ENV: &'static str = "DEEPSEEK_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        super::models::bearer("https://api.deepseek.com/models", &self.key()?)
+        super::models::bearer("https://api.deepseek.com/models", self.key()?)
     }
 }
 

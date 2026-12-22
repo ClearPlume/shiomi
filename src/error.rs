@@ -29,7 +29,4 @@ pub enum ConfigError {
 
     #[error("{0} not set")]
     NotSet(&'static str),
-
-    #[error("{0} contains control characters")]
-    Malformed(&'static str),
 }

@@ -8,15 +8,19 @@ use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
 use serde::Serialize;
 
-#[derive(Clone, Copy)]
-pub struct OpenAI;
+#[derive(Clone, Default)]
+pub struct OpenAI(pub super::Credentials);
 
 impl Provider for OpenAI {
     const NAME: &'static str = "OpenAI";
     const KEY_ENV: &'static str = "OPEN_AI_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        super::models::bearer("https://api.openai.com/v1/models", &self.key()?)
+        super::models::bearer("https://api.openai.com/v1/models", self.key()?)
     }
 }
 

@@ -174,15 +174,15 @@ pub struct Catalogs {
 }
 
 impl Catalogs {
-    pub fn load(home: &Path) -> Self {
+    pub fn load(home: &Path, app: &crate::app::Shiomi) -> Self {
         std::thread::scope(|scope| {
-            let deepseek = scope.spawn(|| Catalog::load(home, DS));
-            let google = scope.spawn(|| Catalog::load(home, Google));
-            let anthropic = scope.spawn(|| Catalog::load(home, Anthropic));
-            let openai = scope.spawn(|| Catalog::load(home, OpenAI));
-            let openrouter = scope.spawn(|| Catalog::load(home, OpenRouter));
-            let xai = scope.spawn(|| Catalog::load(home, xAI));
-            let xiaomi = scope.spawn(|| Catalog::load(home, Xiaomi));
+            let deepseek = scope.spawn(|| Catalog::load(home, app.provider(DS)));
+            let google = scope.spawn(|| Catalog::load(home, app.provider(Google)));
+            let anthropic = scope.spawn(|| Catalog::load(home, app.provider(Anthropic)));
+            let openai = scope.spawn(|| Catalog::load(home, app.provider(OpenAI)));
+            let openrouter = scope.spawn(|| Catalog::load(home, app.provider(OpenRouter)));
+            let xai = scope.spawn(|| Catalog::load(home, app.provider(xAI)));
+            let xiaomi = scope.spawn(|| Catalog::load(home, app.provider(Xiaomi)));
             Self {
                 deepseek: deepseek.join().unwrap(),
                 google: google.join().unwrap(),

@@ -69,10 +69,18 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    providers: BTreeMap<crate::provider::ProviderId, ProviderSettings>,
     #[serde(default)]
     system: SystemSettings,
     #[serde(default, deserialize_with = "read_tools")]
     tools: BTreeMap<String, ToolSettings>,
+}
+
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProviderSettings {
+    api_key: Option<String>,
 }
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +133,13 @@ impl Shiomi {
         let home = std::path::absolute(home)?;
         let path = home.join("settings.toml");
         let settings = match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| Error::Session(format!("{}: {e}", path.display())))?,
+            Ok(text) => toml::from_str(&text).map_err(|e| {
+                // The source line and deserializer message may contain a literal API key.
+                let line = e
+                    .span()
+                    .map_or(1, |r| text.as_bytes()[..r.start].iter().filter(|&&c| c == b'\n').count() + 1);
+                Error::Session(format!("{} 第 {line} 行配置无效", path.display()))
+            })?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(e.into()),
         };
@@ -141,6 +155,12 @@ impl Shiomi {
             tools,
             ..Default::default()
         })))
+    }
+
+    pub fn provider<V: crate::catalog::CatalogProvider>(&self, build: fn(crate::provider::Credentials) -> V) -> V {
+        let settings = self.0.settings.lock().unwrap();
+        let raw = settings.providers.get(&V::ID).and_then(|p| p.api_key.as_deref());
+        build(crate::provider::Credentials::resolve(raw, V::KEY_ENV))
     }
 
     pub fn environment(&self) -> Result<crate::program::launch::Environment, Error> {
@@ -261,4 +281,50 @@ mod tests {
         fs::remove_dir(path).unwrap();
         fs::remove_dir(home).unwrap();
     }
+}
+
+#[test]
+fn provider_settings_survive_edits_and_authentication_uses_the_resolved_key() {
+    use crate::protocol::{Serves, generate_content::GenerateContent, messages::Messages};
+    use crate::provider::{Provider, deepseek::DS, google::Google};
+    let home = std::env::temp_dir().join(format!("shiomi-credentials-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let path = home.join("settings.toml");
+    fs::write(&path, "[providers.deepseek]\napi_key = 'literal'\n[providers.google]\napi_key = '$OS'\n").unwrap();
+    let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+    let ds = app.provider(DS);
+    let headers = <DS as Serves<Messages>>::headers(&ds.clone()).unwrap();
+    assert_eq!(headers[0].1, "Bearer literal");
+    assert!(headers[0].1.is_sensitive());
+    let google = app.provider(Google);
+    if let Ok(value) = std::env::var("OS") {
+        assert_eq!(google.key().unwrap(), value.trim());
+        let headers = <Google as Serves<GenerateContent>>::headers(&google).unwrap();
+        assert_eq!(headers[0].0, "x-goog-api-key");
+        assert_eq!(headers[0].1, value.trim());
+    }
+    app.set_system_files(vec!["extra.md".into()]).unwrap();
+    app.set_settings(
+        "test",
+        ToolSettings {
+            enabled: false,
+            policy: Policy::Ask,
+        },
+    )
+    .unwrap();
+    let saved: Settings = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.providers[&crate::provider::ProviderId::Google].api_key.as_deref(), Some("$OS"));
+    assert_eq!(
+        saved.providers[&crate::provider::ProviderId::DeepSeek].api_key.as_deref(),
+        Some("literal")
+    );
+    fs::write(&path, "[providers.google]\napi_key = 'hidden").unwrap();
+    assert!(
+        !Shiomi::open("Test".into(), home.clone(), vec![])
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("hidden")
+    );
+    fs::remove_dir_all(home).unwrap();
 }

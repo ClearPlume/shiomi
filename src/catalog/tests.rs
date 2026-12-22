@@ -8,6 +8,9 @@ impl<V: CatalogProvider> Provider for Mock<V> {
     const NAME: &'static str = V::NAME;
     const KEY_ENV: &'static str = V::KEY_ENV;
 
+    fn key(&self) -> Result<&str, Error> {
+        unreachable!()
+    }
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
         self.1
             .clone()
@@ -52,16 +55,16 @@ fn sorted_snapshot_round_trips_and_exact_ids_resolve_per_provider() {
             entry("models/new", Some(2)),
             entry("last", None),
         ];
-        let first = Catalog::load(home, Mock(Google, Some(models)));
+        let first = Catalog::load(home, Mock(Google::default(), Some(models)));
         assert_eq!(first.error(), None);
         let ids: Vec<_> = first.models().iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["models/new", "old", "shared", "last"]);
-        let cached = Catalog::load(home, Mock(Google, None));
+        let cached = Catalog::load(home, Mock(Google::default(), None));
         assert_eq!(cached.models(), first.models());
         assert_eq!(cached.updated_at(), first.updated_at());
         assert!(cached.resolve("new").is_none());
         assert_eq!(cached.resolve("models/new").unwrap().id(), "models/new");
-        let other = Catalog::load(home, Mock(DS, Some(vec![entry("shared", Some(3))])));
+        let other = Catalog::load(home, Mock(DS::default(), Some(vec![entry("shared", Some(3))])));
         let _: &Mock<DS> = other.resolve("shared").unwrap().provider();
         let _: &Mock<Google> = cached.resolve("shared").unwrap().provider();
         assert!(other.resolve("models/new").is_none());
@@ -74,8 +77,8 @@ fn timeout_preserves_one_file_while_another_provider_updates() {
     with_home(|home| {
         let load = || {
             std::thread::scope(|scope| {
-                let ds = scope.spawn(|| Catalog::load(home, Mock(DS, None)));
-                let google = scope.spawn(|| Catalog::load(home, Mock(Google, Some(vec![entry("new", None)]))));
+                let ds = scope.spawn(|| Catalog::load(home, Mock(DS::default(), None)));
+                let google = scope.spawn(|| Catalog::load(home, Mock(Google::default(), Some(vec![entry("new", None)]))));
                 (ds.join().unwrap(), google.join().unwrap())
             })
         };
@@ -84,8 +87,8 @@ fn timeout_preserves_one_file_while_another_provider_updates() {
         assert!(missing.error().unwrap().contains("timed out"));
         assert!(available.resolve("new").is_some());
 
-        let old = Catalog::load(home, Mock(DS, Some(vec![entry("old", None)])));
-        Catalog::load(home, Mock(Google, Some(vec![entry("gone", None)])));
+        let old = Catalog::load(home, Mock(DS::default(), Some(vec![entry("old", None)])));
+        Catalog::load(home, Mock(Google::default(), Some(vec![entry("gone", None)])));
         let path = home.join("cache/models/deepseek.json");
         let bytes = fs::read(&path).unwrap();
         let (fallback, updated) = load();
@@ -94,7 +97,7 @@ fn timeout_preserves_one_file_while_another_provider_updates() {
         assert!(fallback.error().unwrap().contains("timed out"));
         assert!(fallback.resolve("old").is_some());
         assert_eq!(updated.error(), None);
-        let disk = Catalog::load(home, Mock(Google, None));
+        let disk = Catalog::load(home, Mock(Google::default(), None));
         assert!(disk.resolve("new").is_some());
         assert!(disk.resolve("gone").is_none());
     });
@@ -103,11 +106,11 @@ fn timeout_preserves_one_file_while_another_provider_updates() {
 #[test]
 fn broken_or_misplaced_cache_is_unavailable_until_refresh_succeeds() {
     with_home(|home| {
-        let google = Catalog::load(home, Mock(Google, Some(vec![entry("foreign", None)])));
+        let google = Catalog::load(home, Mock(Google::default(), Some(vec![entry("foreign", None)])));
         let path = home.join("cache/models/deepseek.json");
         for bytes in [b"{".to_vec(), fs::read(google.path).unwrap()] {
             fs::write(&path, &bytes).unwrap();
-            let mut catalog = Catalog::load(home, Mock(DS, None));
+            let mut catalog = Catalog::load(home, Mock(DS::default(), None));
             assert!(catalog.updated_at().is_none());
             assert!(catalog.error().unwrap().contains("deepseek.json"));
             assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -123,7 +126,7 @@ fn broken_or_misplaced_cache_is_unavailable_until_refresh_succeeds() {
 #[test]
 fn failed_save_keeps_last_success_and_retry_clears_error() {
     with_home(|home| {
-        let mut catalog = Catalog::load(home, Mock(DS, Some(vec![entry("old", None)])));
+        let mut catalog = Catalog::load(home, Mock(DS::default(), Some(vec![entry("old", None)])));
         let time = catalog.updated_at().unwrap();
         let bytes = fs::read(&catalog.path).unwrap();
         let temp = catalog.path.with_added_extension(format!("{}.tmp", std::process::id()));

@@ -44,14 +44,8 @@ pub trait Serves<P>: Provider {
     type Reasoning: Serialize + From<Reasoning>;
 
     fn url(model: &str) -> String;
-    fn headers(key: String) -> Vec<(&'static str, HeaderValue)> {
-        let mut headers = Vec::new();
-
-        let mut auth = HeaderValue::from_bytes(format!("Bearer {key}").as_bytes()).expect(r"¯\_(ツ)_/¯");
-        auth.set_sensitive(true);
-        headers.push(("Authorization", auth));
-
-        headers
+    fn headers(&self) -> Result<Vec<(&'static str, HeaderValue)>, Error> {
+        Ok(vec![("Authorization", crate::provider::sensitive(&format!("Bearer {}", self.key()?))?)])
     }
     fn reasoning(reasoning: Reasoning) -> Self::Reasoning {
         reasoning.into()

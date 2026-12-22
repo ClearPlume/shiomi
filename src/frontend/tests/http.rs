@@ -19,8 +19,8 @@ impl<V> Provider for LocalProvider<V> {
     fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
         unreachable!("conversation tests do not refresh catalogs")
     }
-    fn key(&self) -> Result<String, Error> {
-        Ok("local".into())
+    fn key(&self) -> Result<&str, Error> {
+        Ok("local")
     }
 }
 impl<P: Protocol, V: Serves<P>> Serves<P> for LocalProvider<V> {
@@ -194,7 +194,7 @@ fn edited_history_round_trips_through_all_text_protocols() {
     let messages = exchange(
         &listener,
         Messages,
-        DS,
+        DS::default(),
         DeepSeek::Flash,
         r#"data: {"type":"message_start","message":{"model":"served"}}
 
@@ -218,7 +218,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
     let chat = exchange(
         &listener,
         ChatCompletions,
-        DS,
+        DS::default(),
         DeepSeek::Flash,
         r#"data: {"model":"served","choices":[{"delta":{"reasoning":"思","content":""}}]}
 
@@ -237,7 +237,7 @@ data: [DONE]
     let google = exchange(
         &listener,
         GenerateContent,
-        Google,
+        Google::default(),
         Gemini::Flash,
         r#"data: {"modelVersion":"served","candidates":[{"content":{"parts":[{"thought":true,"text":"思考"},{"text":"答"}]}}]}
 
@@ -270,9 +270,10 @@ fn one_shot_messages_with_piped_input() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--cwd", "."]).unwrap();
         let result = crate::launch(
+            shiomi::app::Shiomi::from_env(shiomi::tool::builtins()).unwrap(),
             crate::Shell::OneShot,
             Messages,
-            LocalProvider(DS),
+            LocalProvider(DS::default()),
             LocalModel(DeepSeek::Flash),
             Reasoning::Low,
             cli.cwd,
@@ -380,8 +381,8 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
         fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
             unreachable!("conversation tests do not refresh catalogs")
         }
-        fn key(&self) -> Result<String, Error> {
-            Ok("local".into())
+        fn key(&self) -> Result<&str, Error> {
+            Ok("local")
         }
     }
     impl Serves<Messages> for Local {
@@ -515,8 +516,8 @@ fn parallel_calls_round_trip_after_edit() {
         fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
             unreachable!("conversation tests do not refresh catalogs")
         }
-        fn key(&self) -> Result<String, Error> {
-            Ok("local".into())
+        fn key(&self) -> Result<&str, Error> {
+            Ok("local")
         }
     }
     impl<P: Protocol> Serves<P> for Local {

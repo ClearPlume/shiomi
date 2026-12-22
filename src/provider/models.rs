@@ -49,7 +49,7 @@ pub(super) fn bearer(url: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
     struct List {
         data: Vec<Entry>,
     }
-    let request = ureq::get(url).header("Authorization", format!("Bearer {key}"));
+    let request = ureq::get(url).header("Authorization", super::sensitive(&format!("Bearer {key}"))?);
     let list: List = get(request, Instant::now())?;
     validate(list.data.into_iter().map(Into::into).collect())
 }

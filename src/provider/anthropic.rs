@@ -7,15 +7,19 @@ use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
 use serde::Serialize;
 
-#[derive(Clone, Copy)]
-pub struct Anthropic;
+#[derive(Clone, Default)]
+pub struct Anthropic(pub super::Credentials);
 
 impl Provider for Anthropic {
     const NAME: &'static str = "Anthropic";
     const KEY_ENV: &'static str = "ANTHROPIC_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        load_models("https://api.anthropic.com/v1/models", &self.key()?)
+        load_models("https://api.anthropic.com/v1/models", self.key()?)
     }
 }
 
@@ -36,9 +40,10 @@ fn load_models(url: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
     let started = std::time::Instant::now();
     let mut models = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let auth = super::sensitive(key)?;
     let request = || {
         ureq::get(url)
-            .header("x-api-key", key)
+            .header("x-api-key", auth.clone())
             .header("anthropic-version", "2023-06-01")
             .query("limit", "100")
     };

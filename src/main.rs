@@ -50,10 +50,12 @@ fn run() -> Result<(), Error> {
     let cli = Cli::parse();
     let reasoning = cli.reasoning;
 
-    launch(cli.shell, Messages, DS, DeepSeek::Flash, reasoning, cli.cwd)
+    let app = shiomi::app::Shiomi::from_env(shiomi::tool::builtins())?;
+    launch(app.clone(), cli.shell, Messages, app.provider(DS), DeepSeek::Flash, reasoning, cli.cwd)
 }
 
 fn launch<Pv, M, P>(
+    app: shiomi::app::Shiomi,
     shell: Shell,
     protocol: P,
     provider: Pv,
@@ -66,7 +68,6 @@ where
     M: ModelFor<Pv> + Send + Sync + 'static,
     P: Protocol + Send + Sync + 'static,
 {
-    let app = shiomi::app::Shiomi::from_env(shiomi::tool::builtins())?;
     let agent_name = app.name().to_owned();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let program = Program::new(craft.binding());

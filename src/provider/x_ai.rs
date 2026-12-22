@@ -9,15 +9,19 @@ use crate::request::Reasoning;
 use serde::Serialize;
 
 #[allow(non_camel_case_types)]
-#[derive(Clone, Copy)]
-pub struct xAI;
+#[derive(Clone, Default)]
+pub struct xAI(pub super::Credentials);
 
 impl Provider for xAI {
     const NAME: &'static str = "xAI";
     const KEY_ENV: &'static str = "X_AI_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        super::models::bearer("https://api.x.ai/v1/models", &self.key()?)
+        super::models::bearer("https://api.x.ai/v1/models", self.key()?)
     }
 }
 

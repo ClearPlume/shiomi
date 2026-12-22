@@ -61,8 +61,7 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
         let _active = self.app.running();
         let model_name = self.model.name();
         let url = V::url(model_name);
-        let key = self.provider.key()?;
-        let headers = V::headers(key);
+        let headers = self.provider.headers()?;
 
         let launch = Launch {
             environment,

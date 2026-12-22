@@ -8,15 +8,19 @@ use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 use ureq::http::HeaderValue;
 
-#[derive(Clone, Copy)]
-pub struct Google;
+#[derive(Clone, Default)]
+pub struct Google(pub super::Credentials);
 
 impl Provider for Google {
     const NAME: &'static str = "Google";
     const KEY_ENV: &'static str = "GOOGLE_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        load_models("https://generativelanguage.googleapis.com/v1beta/models", &self.key()?)
+        load_models("https://generativelanguage.googleapis.com/v1beta/models", self.key()?)
     }
 }
 
@@ -38,7 +42,8 @@ fn load_models(url: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
     let started = std::time::Instant::now();
     let mut models = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let request = || ureq::get(url).header("x-goog-api-key", key).query("pageSize", "1000");
+    let auth = super::sensitive(key)?;
+    let request = || ureq::get(url).header("x-goog-api-key", auth.clone()).query("pageSize", "1000");
     let mut next = request();
     loop {
         let page: Page = super::models::get(next, started)?;
@@ -65,14 +70,8 @@ impl Serves<GenerateContent> for Google {
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse")
     }
 
-    fn headers(key: String) -> Vec<(&'static str, HeaderValue)> {
-        let mut headers = Vec::new();
-
-        let mut auth = HeaderValue::from_str(key.as_str()).expect(r"¯\_(ツ)_/¯");
-        auth.set_sensitive(true);
-        headers.push(("x-goog-api-key", auth));
-
-        headers
+    fn headers(&self) -> Result<Vec<(&'static str, HeaderValue)>, Error> {
+        Ok(vec![("x-goog-api-key", crate::provider::sensitive(self.key()?)?)])
     }
 }
 

@@ -9,15 +9,19 @@ use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
 use serde::Serialize;
 
-#[derive(Clone, Copy)]
-pub struct Xiaomi;
+#[derive(Clone, Default)]
+pub struct Xiaomi(pub super::Credentials);
 
 impl Provider for Xiaomi {
     const NAME: &'static str = "Xiaomi";
     const KEY_ENV: &'static str = "XIAOMI_API_KEY";
 
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
+
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
-        super::models::bearer("https://api.xiaomimimo.com/v1/models", &self.key()?)
+        super::models::bearer("https://api.xiaomimimo.com/v1/models", self.key()?)
     }
 }
 

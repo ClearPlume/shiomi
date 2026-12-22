@@ -23,10 +23,16 @@ impl Pilot for Recorder {
     }
 }
 
-pub fn ask<P: Protocol, V: Serves<P>, M: ModelFor<V>>(protocol: P, provider: V, model: M, reasoning: Reasoning, question: &str) -> Vec<Delta> {
+pub fn ask<P: Protocol, V: Serves<P> + shiomi::catalog::CatalogProvider, M: ModelFor<V>>(
+    protocol: P,
+    provider: fn(shiomi::provider::Credentials) -> V,
+    model: M,
+    reasoning: Reasoning,
+    question: &str,
+) -> Vec<Delta> {
     shiomi::load_env().unwrap();
     let app = shiomi::app::Shiomi::from_env(vec![]).unwrap();
-    let craft = Craft::new(protocol, provider, model, reasoning, app);
+    let craft = Craft::new(protocol, app.provider(provider), model, reasoning, app);
     let program = shiomi::program::Program::new(craft.binding());
     let pilot = Recorder::default();
     let launch = craft.fly(&program, question.into(), craft.app().environment().unwrap(), &pilot).unwrap();

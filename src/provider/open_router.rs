@@ -6,12 +6,16 @@ use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 
-#[derive(Clone, Copy)]
-pub struct OpenRouter;
+#[derive(Clone, Default)]
+pub struct OpenRouter(pub super::Credentials);
 
 impl Provider for OpenRouter {
     const NAME: &'static str = "OpenRouter";
     const KEY_ENV: &'static str = "OPEN_ROUTER_API_KEY";
+
+    fn key(&self) -> Result<&str, Error> {
+        self.0.key()
+    }
 
     fn models(&self) -> Result<Vec<ModelInfo>, Error> {
         load_models("https://openrouter.ai/api/v1/models")

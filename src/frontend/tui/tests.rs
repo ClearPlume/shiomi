@@ -238,8 +238,8 @@ fn tools_and_approval_round_trip_through_messages() {
         fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
             unreachable!("conversation tests do not refresh catalogs")
         }
-        fn key(&self) -> Result<String, Error> {
-            Ok("local".into())
+        fn key(&self) -> Result<&str, Error> {
+            Ok("local")
         }
     }
     impl Serves<Messages> for Local {
@@ -450,7 +450,7 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     let dir = home.join("system");
     let settings = home.join("settings.toml");
     let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
-    let craft = Craft::new(Messages, DS, DeepSeek::Flash, Reasoning::Low, app.clone());
+    let craft = Craft::new(Messages, DS::default(), DeepSeek::Flash, Reasoning::Low, app.clone());
     let initial = shiomi::program::Program::new(craft.binding());
     assert_eq!(app.briefing().unwrap().trim(), "You are Test.");
     let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap(), "Test".into());
