@@ -44,7 +44,13 @@ impl<F: Fly> Tui<F> {
     }
 
     fn render_title(&self, frame: &mut Frame, area: Rect) {
-        let app_name = Line::from(vec!["Shiomi".blue().bold(), " ".into(), "—".gray(), " ".into(), "潮見".gray()]);
+        let app_name = Line::from(vec![
+            "Shiomi".fg(super::SKY_BLUE).bold(),
+            " ".into(),
+            "—".gray(),
+            " ".into(),
+            "潮見".gray(),
+        ]);
 
         let state = if self.session.aborted() {
             "正在中止".into()

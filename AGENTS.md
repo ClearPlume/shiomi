@@ -19,7 +19,7 @@ TUI `/system` 已支持查看、启用、禁用和排序，保存时保留工具
 
 已接入[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)。会话 `cwd` 默认等于 `home`，可用 `--cwd` 指定。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供。TUI 选择模式按 e 查看，默认隐藏、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
 
-CLI 已注册 `get_time` 和[九个文件工具](docs/design.md#文件工具)，TUI 已按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整。本地 Messages 回环已验证文件操作和编辑续聊，真实模型文件实验由作者进行。相对路径统一按本轮 `cwd` 解析，`home` 沿用普通目录的审批规则。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
+CLI 已注册 `get_time` 和[九个文件工具](docs/design.md#文件工具)，TUI 已按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整。本地 Messages 回环已验证文件操作和编辑续聊，作者已用 DeepSeek Flash 实测取时、写入、读回、删除，逐步检查磁盘变化，并验证工具行展开和收起。相对路径统一按本轮 `cwd` 解析，`home` 沿用普通目录的审批规则。Chat Completions 和 Generate Content 的工具协议留待后续。Shell 和 MCP 暂不接入。
 
 后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。讨论日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
 

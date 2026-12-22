@@ -130,11 +130,11 @@ CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文�
 - `A/demo` 含 `a.txt` 和内容为 new 的 `same.txt`，`B/demo` 含 `b.txt` 和内容为 old 的 `same.txt`。将前者合并到后者，开启覆盖，复制时另开递归。目标应同时保留 a、b 两个文件，`same.txt` 内容为 new。复制后源目录不变，移动后源目录消失。嵌套同名子目录也按此检查。
 - 文件和目录同名时，即使开启覆盖也不能互相替换。模拟成功处理一项后下一项失败，核对磁盘、历史结果和下一次请求，确认已完成的操作没有回滚，错误中能看到已完成项、失败路径和原因。
 
-[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。Chat Completions 和 Generate Content 的工具协议后续再接。
+[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。TUI 隐藏空思考行，有内容时以实例名和灰色的“· 思考”标注，例如“Sakura · 思考”。Chat Completions 和 Generate Content 的工具协议后续再接。
 
 [本地 HTTP 测试](../src/frontend/tests/http.rs) 在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
 
-真实文件工具实验由作者进行。配置好实例和服务商后，在仓库中运行以下 PowerShell 命令，用独立的空目录试跑上述问题。默认 Ask，可在审批时按 Space 检查完整参数。工作目录只决定相对路径的基准，绝对路径仍可访问其他位置。
+作者已在 TUI 用 DeepSeek Flash 实测 `get_time`、`write_file`、`read_file`、`delete_file`，逐步核对目录和文件变化，并验证工具记录的展开与收起。配置好实例和服务商后，在仓库中运行以下 PowerShell 命令，用独立的空目录试跑上述问题。默认 Ask，可在审批时按 Space 检查完整参数。工作目录只决定相对路径的基准，绝对路径仍可访问其他位置。
 
 ```powershell
 $project = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))

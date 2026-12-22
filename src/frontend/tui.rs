@@ -12,7 +12,7 @@ use arboard::Clipboard;
 use chrono::{DateTime, Local};
 use ratatui::DefaultTerminal;
 use ratatui::layout::Rect;
-use ratatui::prelude::{Line, Stylize};
+use ratatui::prelude::{Color, Line, Stylize};
 use ratatui::text::{Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui_textarea::{TextArea, WrapMode};
@@ -21,6 +21,8 @@ use shiomi::flight::response::Delta;
 use shiomi::program::{content::Content, launch::Landing};
 use std::fmt::Display;
 use std::time::Instant;
+
+const SKY_BLUE: Color = Color::Rgb(125, 195, 255);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -159,6 +161,8 @@ impl<F: Fly> Tui<F> {
                 for (i, element) in burn.output.iter().enumerate() {
                     let (kind, target, content) = match &element.content {
                         Content::Text(text) => (Kind::Text, Some(Target::Text(turn, b, i)), text.clone()),
+                        // Signature-only blocks stay in Program, but have no visible row.
+                        Content::Reasoning(text) if text.is_empty() => continue,
                         Content::Reasoning(text) => (Kind::Reasoning, None, text.clone()),
                         Content::ToolCall(call) => {
                             let mut tool = ToolRow::new(call.clone(), None);
@@ -339,9 +343,8 @@ impl<F: Fly> Tui<F> {
         let label = match message.kind {
             Kind::Status => "状态".yellow(),
             Kind::Tool => "工具".cyan(),
-            Kind::Reasoning => "思考".dark_gray(),
-            Kind::User => "You".blue(),
-            Kind::Text | Kind::Failure => self.agent_name.as_str().magenta(),
+            Kind::User => "You".fg(SKY_BLUE),
+            Kind::Reasoning | Kind::Text | Kind::Failure => self.agent_name.as_str().magenta(),
         };
         let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
 
@@ -357,12 +360,13 @@ impl<F: Fly> Tui<F> {
         }
 
         // 对话头
-        lines.push(Line::from(vec![
-            if selected { "▎ ".light_blue() } else { "  ".light_blue() },
-            label,
-            " / ".into(),
-            timestamp.cyan(),
-        ]));
+        let mut header = Line::from(vec![if selected { "▎ ".light_blue() } else { "  ".light_blue() }, label]);
+        if message.kind == Kind::Reasoning {
+            header.push_span(" · 思考".dark_gray());
+        }
+        header.push_span(" / ");
+        header.push_span(timestamp.cyan());
+        lines.push(header);
 
         // 正文
         let prefix = if selected { "▎>".light_blue() } else { "  ".light_blue() };

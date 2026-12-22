@@ -33,6 +33,9 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     assert!(initial_view.contains("思") && initial_view.contains("答"), "{initial_view}");
     assert_eq!(tui.messages.len(), 3);
     assert_eq!(tui.messages[2].content, "答案");
+    assert!(initial_view.replace(' ', "").contains("agent·思考/"));
+    assert_eq!(terminal.backend().buffer()[(0, 0)].fg, SKY_BLUE);
+    assert_eq!(terminal.backend().buffer()[(2, 1)].fg, SKY_BLUE);
     assert!(!initial_view.contains("<environment_context>"));
     press(&mut tui, [Esc, Home, Char('e')]);
     let view = screen(&mut tui);
@@ -206,14 +209,17 @@ fn tools_and_approval_round_trip_through_messages() {
         }
     }
 
-    const CALLS: &str = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"get_time","input":{}}}
+    const CALLS: &str = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"proof"}}
 data: {"type":"content_block_stop","index":0}
-data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"get_time","input":{}}}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"a","name":"get_time","input":{}}}
 data: {"type":"content_block_stop","index":1}
-data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"c","name":"get_time","input":{}}}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"b","name":"get_time","input":{}}}
 data: {"type":"content_block_stop","index":2}
-data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"d","name":"missing","input":{}}}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"c","name":"get_time","input":{}}}
 data: {"type":"content_block_stop","index":3}
+data: {"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"d","name":"missing","input":{}}}
+data: {"type":"content_block_stop","index":4}
 data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
 "#;
     const END: &str = r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
@@ -312,6 +318,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert_eq!(fs::read(&path).unwrap(), saved);
     let trajectory = &tui.session.program().launches[1].trajectory;
     assert_eq!(trajectory.len(), 3);
+    assert!(tui.messages.iter().all(|row| row.kind != Kind::Reasoning));
+    assert!(matches!(&trajectory[0].output[0].content, Content::Reasoning(text) if text.is_empty()));
     let results = &trajectory[0].results;
     assert!(matches!(results[0].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
     assert!(matches!(&results[1].outcome,Outcome::Denied(Some(n)) if n=="否"));
@@ -319,6 +327,13 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(matches!(trajectory[1].results[2].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
     let request = worker.join().unwrap();
     assert_eq!(request["system"], "本轮");
+    assert!(
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["content"][0]["signature"] == "proof")
+    );
     assert_eq!(app.briefing().unwrap(), "下一轮");
     let feedback = request["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(feedback["content"][1]["tool_use_id"], "b");
