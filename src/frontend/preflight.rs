@@ -9,7 +9,8 @@ use shiomi::app::{
 use shiomi::catalog::{CatalogReport, ProviderId};
 use shiomi::error::Error;
 use std::collections::BTreeMap;
-use std::sync::mpsc;
+use std::io::IsTerminal;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 const PROVIDERS: [(ProviderId, &str); 7] = [
@@ -32,16 +33,43 @@ fn detail(report: &CatalogReport) -> String {
 }
 
 pub fn one_shot() -> Result<Shiomi, Error> {
+    let interactive = std::io::stderr().is_terminal();
+    let reports = Mutex::new(Vec::new());
+    let total = PROVIDERS.len();
     eprintln!("Preflight");
-    Preflight::run(shiomi::tool::builtins(), |event| match event {
+    let app = Preflight::run(shiomi::tool::builtins(), |event| match event {
         Progress::Configured(name) => eprintln!("  ✓ 实例配置 · {name}"),
-        Progress::SystemReady => eprintln!("  ✓ 系统指令入口\n  模型目录"),
-        Progress::Catalog(report) => {
-            let mark = if report.error.is_some() { "!" } else { "✓" };
-            let name = PROVIDERS.iter().find(|(id, _)| *id == report.provider).unwrap().1;
-            eprintln!("    {mark} {name:<12} {}", detail(&report));
+        Progress::SystemReady => {
+            eprintln!("  ✓ 系统指令入口");
+            if interactive {
+                eprint!("  … 模型目录  0/{total}");
+            }
         }
-    })
+        Progress::Catalog(report) => {
+            let mut reports = reports.lock().unwrap();
+            reports.push(report);
+            if interactive {
+                eprint!("\r  … 模型目录  {}/{total}", reports.len());
+            }
+        }
+    })?;
+    if interactive {
+        eprint!("\r");
+    }
+    eprintln!("{}", one_shot_summary(&reports.into_inner().unwrap()));
+    Ok(app)
+}
+
+fn one_shot_summary(reports: &[CatalogReport]) -> String {
+    let mark = if reports.iter().any(|r| r.error.is_some()) { "!" } else { "✓" };
+    let mut lines = vec![format!("  {mark} 模型目录  {}/{}", reports.len(), PROVIDERS.len())];
+    for report in reports {
+        let mark = if report.error.is_some() { "!" } else { "✓" };
+        let name = PROVIDERS.iter().find(|(id, _)| *id == report.provider).unwrap().1;
+        lines.push(format!("    {mark} {name:<12} {}", detail(report)));
+    }
+    lines.push("✓ Preflight 完成".into());
+    lines.join("\n")
 }
 
 #[derive(Default)]
@@ -196,4 +224,25 @@ fn progress_groups_providers_and_keeps_order_when_results_race() {
     assert!(lines[6].contains("├─!Google使用缓存·2个模型·超时"));
     assert!(lines[7].contains("OpenAI加载中"));
     assert!(lines[11].contains("└─!Xiaomi不可用·未配置"));
+}
+
+#[test]
+fn one_shot_marks_the_catalog_and_ends_after_the_last_provider() {
+    let mut reports: Vec<_> = PROVIDERS
+        .into_iter()
+        .map(|(provider, _)| CatalogReport {
+            provider,
+            count: Some(1),
+            error: None,
+        })
+        .collect();
+    let summary = one_shot_summary(&reports);
+    assert!(summary.starts_with("  ✓ 模型目录  7/7\n    ✓ DeepSeek"));
+    assert!(summary.ends_with("1 个模型\n✓ Preflight 完成"));
+    assert!(!summary.contains('\r'));
+    reports[0].error = Some("超时".into());
+    let summary = one_shot_summary(&reports);
+    assert!(summary.starts_with("  ! 模型目录  7/7\n    ! DeepSeek"));
+    assert!(summary.contains("使用缓存"));
+    assert!(summary.ends_with("✓ Preflight 完成"));
 }
