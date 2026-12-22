@@ -12,7 +12,7 @@ OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。�
 
 设置 `AGENT_NAME` 后，实例默认使用 `~/.shiomi/{AGENT_NAME}`，可通过 `AGENT_HOME` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
-配置好 AGENT_NAME 和 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
+配置好 AGENT_NAME 和 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
 
 ```powershell
 $previous = $env:AGENT_HOME
@@ -203,7 +203,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 #### 启动进度验收
 
-设置 `AGENT_NAME`，按[凭据规则](design.md#服务商凭据)配置环境变量或实例设置。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
+设置 `AGENT_NAME`，按[凭据规则](design.md#服务商凭据)在实例设置中填写密钥或环境变量引用。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
 
 OneShot 以完成顺序向 stderr 报告各家结果。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
 
@@ -256,7 +256,7 @@ OneShot 以完成顺序向 stderr 报告各家结果。用临时 home 和空 std
 
 本地 HTTP 测试使用本机回环地址和假凭据。若环境设置了 HTTP 代理，需要允许 127.0.0.1 直连。
 
-当前 CLI 使用 DeepSeek Flash 和 Messages。配置 AGENT_NAME 和 DEEPSEEK_API_KEY 后，可以用 `cargo run --locked -- tui` 进入会话，或将输入通过管道交给 `cargo run --locked -- one-shot`。
+当前 CLI 使用 DeepSeek Flash 和 Messages。配置 AGENT_NAME 并在实例设置中填写 `[providers.deepseek]` 的 `api_key` 后，可以用 `cargo run --locked -- tui` 进入会话，或将输入通过管道交给 `cargo run --locked -- one-shot`。
 
 ArgumentsInfo::describe 将工具名和参数拼成单行，例如 `read_file  path: src/main.rs; offset: 20; limit: 50`。超过 100 个字符时显示前 99 个字符和省略号，原参数保持不变。
 

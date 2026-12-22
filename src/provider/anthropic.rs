@@ -12,7 +12,6 @@ pub struct Anthropic(pub super::Credentials);
 
 impl Provider for Anthropic {
     const NAME: &'static str = "Anthropic";
-    const KEY_ENV: &'static str = "ANTHROPIC_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

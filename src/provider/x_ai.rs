@@ -14,7 +14,6 @@ pub struct xAI(pub super::Credentials);
 
 impl Provider for xAI {
     const NAME: &'static str = "xAI";
-    const KEY_ENV: &'static str = "X_AI_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

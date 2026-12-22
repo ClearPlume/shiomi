@@ -1,3 +1,6 @@
+[providers.deepseek]
+api_key = "$DEEPSEEK_API_KEY"
+
 [tools.get_time]
 enabled = true
 policy = "allow"

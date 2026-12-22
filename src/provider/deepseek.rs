@@ -14,7 +14,6 @@ pub struct DS(pub super::Credentials);
 
 impl Provider for DS {
     const NAME: &'static str = "DeepSeek";
-    const KEY_ENV: &'static str = "DEEPSEEK_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

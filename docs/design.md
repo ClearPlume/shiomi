@@ -70,17 +70,32 @@ api_key = "$SAKURA_DEEPSEEK_KEY"
 api_key = "example-key"
 ```
 
-省略 `api_key` 时使用该服务商的默认环境变量。以 `$` 开头的值整体引用环境变量，不做内插或递归展开。显式空值或指定变量缺失时密钥不可用，不回退到默认变量。其余值为明文。更改设置或环境变量后重启生效。保存工具和系统指令设置时保留原来的引用或明文。
+省略服务商配置、缺少 `api_key` 或显式留空均表示未配置密钥。只有显式填写 `$变量名` 才读取对应环境变量，变量缺失时密钥不可用。引用只展开一次，不支持字符串内插。其余值为明文。更改设置或环境变量后重启生效。保存工具和系统指令设置时保留原来的引用或明文。
 
-| 服务商键 | 默认环境变量 |
-| --- | --- |
-| deepseek | DEEPSEEK_API_KEY |
-| google | GOOGLE_API_KEY |
-| openai | OPEN_AI_API_KEY |
-| openrouter | OPEN_ROUTER_API_KEY |
-| anthropic | ANTHROPIC_API_KEY |
-| xai | X_AI_API_KEY |
-| xiaomi | XIAOMI_API_KEY |
+沿用旧环境变量名时，在实例设置中显式填写需要的条目。例如：
+
+```toml
+[providers.deepseek]
+api_key = "$DEEPSEEK_API_KEY"
+
+[providers.google]
+api_key = "$GOOGLE_API_KEY"
+
+[providers.openai]
+api_key = "$OPEN_AI_API_KEY"
+
+[providers.openrouter]
+api_key = "$OPEN_ROUTER_API_KEY"
+
+[providers.anthropic]
+api_key = "$ANTHROPIC_API_KEY"
+
+[providers.xai]
+api_key = "$X_AI_API_KEY"
+
+[providers.xiaomi]
+api_key = "$XIAOMI_API_KEY"
+```
 
 ## 模型目录与预设
 

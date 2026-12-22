@@ -6,7 +6,6 @@ struct Mock<V>(V, Option<Vec<ModelInfo>>);
 
 impl<V: CatalogProvider> Provider for Mock<V> {
     const NAME: &'static str = V::NAME;
-    const KEY_ENV: &'static str = V::KEY_ENV;
 
     fn key(&self) -> Result<&str, Error> {
         unreachable!()

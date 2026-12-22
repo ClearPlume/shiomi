@@ -24,7 +24,6 @@ pub enum ProviderId {
 
 pub trait Provider: Sized {
     const NAME: &'static str;
-    const KEY_ENV: &'static str;
 
     /// Fetch the complete list. A failed page invalidates the whole refresh.
     fn models(&self) -> Result<Vec<crate::catalog::ModelInfo>, Error>;
@@ -42,22 +41,21 @@ impl Default for Credentials {
 }
 
 impl Credentials {
-    pub(crate) fn resolve(config: Option<&str>, default: &str) -> Self {
-        Self::read(config, default, |name| std::env::var(name).ok())
+    pub(crate) fn resolve(config: Option<&str>) -> Self {
+        Self::read(config, |name| std::env::var(name).ok())
     }
 
-    fn read(config: Option<&str>, default: &str, env: impl FnOnce(&str) -> Option<String>) -> Self {
-        let value = config.map(str::trim);
-        let variable = match value {
-            None => Some(default),
-            Some(s) => s.strip_prefix('$'),
+    fn read(config: Option<&str>, env: impl FnOnce(&str) -> Option<String>) -> Self {
+        let Some(value) = config.map(str::trim) else {
+            return Self::default();
         };
+        let variable = value.strip_prefix('$');
         let raw = match variable {
             Some(name) if name.is_empty() || name.contains(['=', '\0', '$']) || name.chars().any(char::is_whitespace) => {
                 return Self::invalid("无效的密钥环境变量名");
             }
             Some(name) => env(name).unwrap_or_default(),
-            None => value.unwrap().to_owned(),
+            None => value.to_owned(),
         };
         let key = raw.trim();
         if key.is_empty() {
@@ -91,13 +89,14 @@ pub trait ModelFor<P: Provider> {
 #[test]
 fn credentials_resolve_once_without_fallback_or_interpolation() {
     let read = |value| {
-        Credentials::read(value, "DEFAULT", |name| match name {
+        Credentials::read(value, |name| match name {
             "DEFAULT" => Some(" default ".into()),
             "OTHER" => Some("$DEFAULT".into()),
             _ => None,
         })
     };
-    assert_eq!(read(None).key().unwrap(), "default");
+    assert!(Credentials::read(None, |_| panic!("unexpected environment lookup")).key().is_err());
+    assert_eq!(read(Some("$DEFAULT")).key().unwrap(), "default");
     assert_eq!(read(Some("$OTHER")).key().unwrap(), "$DEFAULT");
     assert_eq!(read(Some("prefix$OTHER")).key().unwrap(), "prefix$OTHER");
     for bad in ["", "$MISSING", "$", "secret\nother"] {

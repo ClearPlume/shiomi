@@ -13,7 +13,6 @@ pub struct OpenAI(pub super::Credentials);
 
 impl Provider for OpenAI {
     const NAME: &'static str = "OpenAI";
-    const KEY_ENV: &'static str = "OPEN_AI_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

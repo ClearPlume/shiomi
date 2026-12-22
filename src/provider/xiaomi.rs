@@ -14,7 +14,6 @@ pub struct Xiaomi(pub super::Credentials);
 
 impl Provider for Xiaomi {
     const NAME: &'static str = "Xiaomi";
-    const KEY_ENV: &'static str = "XIAOMI_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

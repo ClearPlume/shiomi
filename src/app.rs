@@ -170,7 +170,7 @@ impl Shiomi {
     pub fn provider<V: crate::catalog::CatalogProvider>(&self, build: fn(crate::provider::Credentials) -> V) -> V {
         let settings = self.0.settings.lock().unwrap();
         let raw = settings.providers.get(&V::ID).and_then(|p| p.api_key.as_deref());
-        build(crate::provider::Credentials::resolve(raw, V::KEY_ENV))
+        build(crate::provider::Credentials::resolve(raw))
     }
 
     pub fn environment(&self) -> Result<crate::program::launch::Environment, Error> {

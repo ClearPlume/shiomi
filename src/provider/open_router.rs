@@ -11,7 +11,6 @@ pub struct OpenRouter(pub super::Credentials);
 
 impl Provider for OpenRouter {
     const NAME: &'static str = "OpenRouter";
-    const KEY_ENV: &'static str = "OPEN_ROUTER_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()

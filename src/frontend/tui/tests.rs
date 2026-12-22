@@ -234,7 +234,6 @@ fn tools_and_approval_round_trip_through_messages() {
     struct Local;
     impl Provider for Local {
         const NAME: &'static str = "local";
-        const KEY_ENV: &'static str = "";
         fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
             unreachable!("conversation tests do not refresh catalogs")
         }

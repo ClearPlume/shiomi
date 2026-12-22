@@ -13,7 +13,6 @@ pub struct Google(pub super::Credentials);
 
 impl Provider for Google {
     const NAME: &'static str = "Google";
-    const KEY_ENV: &'static str = "GOOGLE_API_KEY";
 
     fn key(&self) -> Result<&str, Error> {
         self.0.key()
