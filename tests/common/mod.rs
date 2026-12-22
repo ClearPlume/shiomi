@@ -31,7 +31,8 @@ pub fn ask<P: Protocol, V: Serves<P> + shiomi::catalog::CatalogProvider, M: Mode
     question: &str,
 ) -> Vec<Delta> {
     shiomi::load_env().unwrap();
-    let app = shiomi::app::Shiomi::from_env(vec![]).unwrap();
+    let home = shiomi::app::Shiomi::resolve_home(None).unwrap();
+    let app = shiomi::app::Shiomi::open(home, vec![]).unwrap();
     let craft = Craft::new(protocol, app.provider(provider), model, reasoning, app);
     let program = shiomi::program::Program::new(craft.binding());
     let pilot = Recorder::default();

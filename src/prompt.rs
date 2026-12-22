@@ -18,12 +18,12 @@ pub(crate) fn validate(file: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn ensure_entry(home: &Path, name: &str) -> Result<(), Error> {
+pub(crate) fn ensure_entry(home: &Path) -> Result<(), Error> {
     let dir = home.join("system");
     let entry = dir.join(ENTRY);
     fs::create_dir_all(&dir)?;
     match fs::File::create_new(&entry) {
-        Ok(mut file) => writeln!(file, "{COMMENT}\n\nYou are {name}.")?,
+        Ok(mut file) => writeln!(file, "{COMMENT}")?,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(Error::Session(format!("{}: {e}", entry.display()))),
     }
@@ -31,8 +31,8 @@ pub(crate) fn ensure_entry(home: &Path, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn briefing(home: &Path, name: &str, files: &[String]) -> Result<String, Error> {
-    ensure_entry(home, name)?;
+pub(crate) fn briefing(home: &Path, files: &[String]) -> Result<String, Error> {
+    ensure_entry(home)?;
     let dir = home.join("system");
     let mut parts = vec![read(&dir.join(ENTRY))?.replace(COMMENT, "")];
     for file in files {
@@ -52,12 +52,12 @@ mod tests {
         let home = std::env::temp_dir().join(format!("shiomi-entry-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let entry = home.join("system/AGENTS.md");
-        let settings = home.join("settings.toml");
-        fs::write(&settings, "[agent]\nname = 'Sakura'").unwrap();
         let app = Shiomi::open(home.clone(), vec![]).unwrap();
         let first = app.briefing().unwrap();
-        assert_eq!(first.trim(), "You are Sakura.");
-        assert_eq!(read(&entry).unwrap(), format!("{COMMENT}\n\nYou are Sakura.\n"));
+        assert!(first.trim().is_empty());
+        assert_eq!(read(&entry).unwrap(), format!("{COMMENT}\n"));
+        fs::write(&entry, "You are Sakura.").unwrap();
+        assert_eq!(app.briefing().unwrap(), "You are Sakura.");
 
         let custom = "<!-- custom -->\n<!-- shiomi: edited -->\nHello";
         let text = format!("{COMMENT}\n{custom}");
@@ -65,12 +65,9 @@ mod tests {
         assert_eq!(app.briefing().unwrap(), format!("\n{custom}"));
         assert_eq!(read(&entry).unwrap(), text);
         fs::write(&entry, "").unwrap();
-        fs::write(&settings, "[agent]\nname = 'Other'").unwrap();
         let reopened = Shiomi::open(home.clone(), vec![]).unwrap();
-        assert_eq!(reopened.name(), "Other");
         assert_eq!(reopened.briefing().unwrap(), "");
         assert_eq!(read(&entry).unwrap(), "");
-        assert_eq!(first.trim(), "You are Sakura.");
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -102,7 +99,7 @@ mod tests {
         assert_eq!(reopened.briefing().unwrap(), format!("entry\n\n{COMMENT}\n\nnew"));
         assert_eq!(old, format!("entry\n\n{COMMENT}\n\nold"));
         for invalid in ["../settings.toml", "AGENTS.md", ""] {
-            assert!(briefing(&home, "Test", &[invalid.into()]).is_err());
+            assert!(briefing(&home, &[invalid.into()]).is_err());
         }
         fs::remove_dir_all(home).unwrap();
     }

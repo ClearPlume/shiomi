@@ -2,10 +2,11 @@ use super::Shiomi;
 use crate::catalog::{CatalogReport, Catalogs};
 use crate::error::Error;
 use crate::tool::RegisteredTool;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub enum Progress {
-    Configured(String),
+    Configured(PathBuf),
     SystemReady,
     Catalog(CatalogReport),
 }
@@ -13,10 +14,11 @@ pub enum Progress {
 pub struct Preflight;
 
 impl Preflight {
-    pub fn run(tools: Vec<RegisteredTool>, report: impl Fn(Progress) + Sync) -> Result<Shiomi, Error> {
-        let mut app = Shiomi::configured(tools)?;
-        report(Progress::Configured(app.name().to_owned()));
-        crate::prompt::ensure_entry(app.home().unwrap(), app.name())?;
+    pub fn run(home: PathBuf, tools: Vec<RegisteredTool>, report: impl Fn(Progress) + Sync) -> Result<Shiomi, Error> {
+        let mut app = Shiomi::open(home, tools)?;
+        let home = app.home().unwrap();
+        report(Progress::Configured(home.to_owned()));
+        crate::prompt::ensure_entry(home)?;
         report(Progress::SystemReady);
         let catalogs = Catalogs::load(&app, |result| report(Progress::Catalog(result)));
         // Workers have joined and the instance has not been shared with sessions yet.

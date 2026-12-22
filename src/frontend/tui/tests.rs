@@ -43,7 +43,7 @@ fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
         landing: Some((Landing::Stop, Local::now())),
     });
     let (s, rx) = session(Opened::Live(history));
-    let mut tui = Tui::new(s, "agent".into());
+    let mut tui = Tui::new(s);
     assert!(screen(&mut tui).contains("正文（无可见内容）"));
     press(&mut tui, [Esc, End, Enter]);
     assert!(matches!(&tui.mode, Mode::Edit(editor) if editor.lines() == [""]));
@@ -60,7 +60,7 @@ fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
 #[test]
 fn edit_then_continue_and_retry_from_the_keyboard() {
     let (s, rx) = session(Opened::Live(program()));
-    let mut tui = Tui::new(s, "agent".into());
+    let mut tui = Tui::new(s);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| tui.render(f)).unwrap();
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
@@ -73,7 +73,7 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     assert!(initial_view.contains("思") && initial_view.contains("答"), "{initial_view}");
     assert_eq!(tui.messages.len(), 3);
     assert_eq!(tui.messages[2].content, "答案");
-    assert_eq!(initial_view.matches("agent / ").count(), 1);
+    assert_eq!(initial_view.matches("Agent / ").count(), 1);
     assert!(initial_view.replace(' ', "").contains("│思考"));
     assert_eq!(terminal.backend().buffer()[(0, 0)].fg, SKY_BLUE);
     assert_eq!(terminal.backend().buffer()[(2, 1)].fg, SKY_BLUE);
@@ -124,7 +124,7 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
 #[test]
 fn cancelled_preview_disappears_when_the_launch_lands() {
     let (s, _rx) = session(Opened::Live(program()));
-    let mut tui = Tui::new(s, "agent".into());
+    let mut tui = Tui::new(s);
     tui.textarea.insert_str("abort");
     tui.key(KeyEvent::new(Enter, KeyModifiers::NONE));
     let start = Instant::now();
@@ -156,11 +156,11 @@ fn failed_request_shows_agent_without_creating_an_answer() {
         landing: Some((Landing::Failed("402: depleted".into()), Local::now())),
     });
     let (s, rx) = session(Opened::Live(history));
-    let mut tui = Tui::new(s, "Sakura".into());
+    let mut tui = Tui::new(s);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| tui.render(f)).unwrap();
     let screen = terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect::<String>();
-    assert!(screen.contains("Sakura / "));
+    assert!(screen.contains("Agent / "));
     assert!(screen.contains("✗ 402: depleted"));
     assert!(tui.messages[1].target.is_none());
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
@@ -282,7 +282,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     let path = home.join("settings.toml");
     let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
-    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap(), "test".into());
+    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap());
     press(&mut tui, "/tools".chars().map(Char));
     assert!(screen(&mut tui).contains("/tools"));
     fs::create_dir(&path).unwrap();
@@ -368,7 +368,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
         .map(|l| l.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    assert_eq!(history.matches("test / ").count(), 2);
+    assert_eq!(history.matches("Agent / ").count(), 2);
     assert_eq!(history.matches("│ 思考（无可见内容）").count(), 3);
     assert!(matches!(&trajectory[0].output[0].content, Content::Reasoning(text) if text.is_empty()));
     let results = &trajectory[0].results;
@@ -400,7 +400,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
 #[test]
 fn partial_arguments_are_indexed_and_browsing_stays_put() {
     let (s, _) = session(Opened::Live(program()));
-    let mut tui = Tui::new(s, "test".into());
+    let mut tui = Tui::new(s);
     screen(&mut tui);
     for index in [3, 7] {
         tui.preview(Delta::ToolCall {
@@ -422,7 +422,7 @@ fn partial_arguments_are_indexed_and_browsing_stays_put() {
     press(&mut tui, [Esc, Home, Char(' ')]);
     let view = screen(&mut tui);
     assert!(view.contains("参数partial"));
-    assert_eq!(view.matches("test/").count(), 1);
+    assert_eq!(view.matches("Agent/").count(), 1);
     assert!(tui.messages[1].tool.as_ref().unwrap().call.arguments.is_empty());
     tui.preview(Delta::Started {
         identity: "7".into(),
@@ -451,8 +451,8 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, DS::default(), DeepSeek::Flash, Reasoning::Low, app.clone());
     let initial = shiomi::program::Program::new(craft.binding());
-    assert_eq!(app.briefing().unwrap().trim(), "You are Shiomi.");
-    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap(), "Test".into());
+    assert_eq!(app.briefing().unwrap().trim(), "");
+    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap());
     fs::write(dir.join("A.md"), "alpha").unwrap();
     fs::write(dir.join("B.md"), "beta").unwrap();
     press(&mut tui, [Char('草'), Home, Char('/')]);
@@ -501,7 +501,7 @@ fn consecutive_tools_share_spacing_and_keep_selection_after_expansion() {
     use ratatui::style::Color;
     use shiomi::tool::{Grant, Outcome, ToolCall, ToolResult};
     let (s, _rx) = session(Opened::Live(program()));
-    let mut tui = Tui::new(s, "test".into());
+    let mut tui = Tui::new(s);
     tui.preview(Delta::Reasoning("之前".into()));
     for (index, path) in ["笔记.txt", "草稿.txt"].into_iter().enumerate() {
         let identity = index.to_string();
@@ -554,7 +554,7 @@ fn consecutive_tools_share_spacing_and_keep_selection_after_expansion() {
 #[test]
 fn startup_summary_is_only_visible_before_the_first_message() {
     let (session, seen) = session(Opened::Live(program()));
-    let mut tui = Tui::new(session, "Test".into());
+    let mut tui = Tui::new(session);
     tui.startup = vec![Line::from("模型目录 7/7")];
     assert!(screen(&mut tui).contains("模型目录7/7"));
     press(&mut tui, [Char('问'), Enter]);

@@ -1,6 +1,6 @@
 pub mod approval;
 pub mod preflight;
-use crate::error::{ConfigError, Error};
+use crate::error::Error;
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,26 +70,12 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    #[serde(default)]
-    agent: AgentSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     providers: BTreeMap<crate::provider::ProviderId, ProviderSettings>,
     #[serde(default)]
     system: SystemSettings,
     #[serde(default, deserialize_with = "read_tools")]
     tools: BTreeMap<String, ToolSettings>,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct AgentSettings {
-    name: String,
-}
-
-impl Default for AgentSettings {
-    fn default() -> Self {
-        Self { name: "Shiomi".into() }
-    }
 }
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,7 +92,6 @@ struct SystemSettings {
 
 #[derive(Default)]
 struct Resources {
-    name: String,
     home: Option<PathBuf>,
     settings: Mutex<Settings>,
     tools: Vec<RegisteredTool>,
@@ -122,23 +107,16 @@ impl Shiomi {
         self.0.catalogs.as_ref()
     }
 
-    pub fn from_env(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
-        let app = Self::configured(tools)?;
-        crate::prompt::ensure_entry(app.home().unwrap(), app.name())?;
-        Ok(app)
-    }
-
-    fn configured(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
-        let home = match std::env::var_os("AGENT_HOME") {
-            Some(path) if path.is_empty() => return Err(ConfigError::NotSet("AGENT_HOME").into()),
-            Some(path) => PathBuf::from(path),
-            None => std::env::home_dir().ok_or(ConfigError::NotSet("AGENT_HOME"))?.join(".shiomi"),
-        };
-        Self::open(home, tools)
-    }
-
-    pub fn name(&self) -> &str {
-        &self.0.name
+    pub fn resolve_home(path: Option<PathBuf>) -> Result<PathBuf, Error> {
+        let path = path.unwrap_or_else(|| PathBuf::from("~/.shiomi"));
+        if path.as_os_str().is_empty() {
+            return Err(Error::Session("--home 不能为空".into()));
+        }
+        if let Ok(relative) = path.strip_prefix("~") {
+            let user = std::env::home_dir().ok_or_else(|| Error::Session("无法确定用户目录，请指定 --home".into()))?;
+            return Ok(user.join(relative));
+        }
+        Ok(path)
     }
 
     pub fn home(&self) -> Option<&Path> {
@@ -159,17 +137,12 @@ impl Shiomi {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(e.into()),
         };
-        let name = settings.agent.name.trim();
-        if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(Error::Session(format!("{} 的 agent.name 必须是非空的单行名称", path.display())));
-        }
         for (i, tool) in tools.iter().enumerate() {
             if tools[..i].iter().any(|other| other.spec.name == tool.spec.name) {
                 return Err(Error::Session(format!("工具重名: {}", tool.spec.name)));
             }
         }
         Ok(Self(Arc::new(Resources {
-            name: name.to_owned(),
             home: Some(home),
             settings: Mutex::new(settings),
             tools,
@@ -193,7 +166,7 @@ impl Shiomi {
 
     pub fn briefing(&self) -> Result<String, Error> {
         let home = self.home().ok_or_else(|| Error::Session("未指定实例工作区".into()))?;
-        crate::prompt::briefing(home, self.name(), &self.system_files())
+        crate::prompt::briefing(home, &self.system_files())
     }
 
     pub(crate) fn running(&self) -> std::sync::RwLockReadGuard<'_, ()> {
@@ -266,24 +239,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn instance_name_comes_from_settings_and_survives_saves() {
-        let home = std::env::temp_dir().join(format!("shiomi-name-{}", std::process::id()));
-        fs::create_dir(&home).unwrap();
-        let open = || Shiomi::open(home.clone(), vec![]);
-        assert_eq!(open().unwrap().name(), "Shiomi");
-        let path = home.join("settings.toml");
-        for name in ["", "  ", "two\\nlines"] {
-            fs::write(&path, format!("[agent]\nname = \"{name}\"")).unwrap();
-            assert!(open().err().unwrap().to_string().contains("agent.name"));
-        }
-        fs::write(&path, "[agent]\nname = '潮見 / Sakura'").unwrap();
-        let app = open().unwrap();
-        assert_eq!(app.name(), "潮見 / Sakura");
-        app.set_system_files(vec!["extra.md".into()]).unwrap();
-        app.set_settings("ping", ToolSettings::default()).unwrap();
-        assert_eq!(open().unwrap().name(), app.name());
-        assert_eq!(app.home(), Some(home.as_path()));
-        fs::remove_dir_all(home).unwrap();
+    fn home_defaults_to_shiomi_and_expands_only_a_leading_tilde_component() {
+        let user = std::env::home_dir().unwrap();
+        assert_eq!(Shiomi::resolve_home(None).unwrap(), user.join(".shiomi"));
+        assert_eq!(
+            Shiomi::resolve_home(Some("~/.shiomi/Sakura".into())).unwrap(),
+            user.join(".shiomi/Sakura")
+        );
+        assert_eq!(Shiomi::resolve_home(Some("~other".into())).unwrap(), PathBuf::from("~other"));
+        assert!(Shiomi::resolve_home(Some(PathBuf::new())).is_err());
     }
 
     #[test]

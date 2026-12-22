@@ -14,14 +14,15 @@ Burn.output 保存模型产生的 Element，包括正文、思考概述和工具
 
 一个 Shiomi 实例运行一个 Agent。以 Sakura 为例，打开新会话时，她仍能访问同一份提示词、技能和工作文件。每个会话有独立的历史和策略覆盖。模型、服务商和协议由 Binding 记录，不决定 Agent 的身份。
 
-环境变量 `AGENT_HOME` 指定实例工作区，省略时使用 `~/.shiomi`。先定位工作区，再从其中的 `settings.toml` 读取名称。名称默认为 `Shiomi`，显式填写时须为非空的单行文本。改名后重启生效，不改变工作区路径，也不改写已有的系统指令。
+`--home` 指定实例工作区，默认 `~/.shiomi`。相对路径按启动目录解析，开头的 `~/` 展开为用户目录。会话 `cwd` 默认指向 home，可用 `--cwd` 单独指定。两个前端共用这套规则。
 
-```toml
-[agent]
-name = "Sakura"
+```sh
+shiomi tui
+shiomi --home ~/.shiomi/Sakura tui
+shiomi one-shot --home ~/.shiomi/Sakura --cwd .
 ```
 
-原先使用 `AGENT_NAME=Sakura` 的实例可将 `AGENT_HOME` 设为原目录的完整路径（如 `C:/Users/me/.shiomi/Sakura`），再把上面的配置写入该目录的设置文件。程序不再读取 `AGENT_NAME`。
+从旧配置迁移时，用 `--home` 指向原目录，移除 `settings.toml` 的 `[agent]` 表。`AGENT_NAME` 和 `AGENT_HOME` 不再用于启动。需要指定名字时直接写入 `system/AGENTS.md`，例如 `You are Sakura.`。运行时不解析名字，也不从目录名推断身份。
 
 设置文件固定为 `<home>/settings.toml`，缺失时使用默认设置。系统指令集中放在 `<home>/system/`。例如 Sakura 的工作区可以这样组织。
 
@@ -37,15 +38,13 @@ Sakura/
 
 ### 固定入口
 
-`system/AGENTS.md` 始终最先加载。若入口缺失，Shiomi 自动创建所需目录和入口文件。以 `[agent]` 中的 `name = "Sakura"` 为例，初始内容如下。
+`system/AGENTS.md` 始终最先加载。若入口缺失，Shiomi 自动创建所需目录和入口文件。初始文件只含一条说明注释。
 
 ```markdown
 <!-- shiomi: You can freely edit this file. This comment is automatically removed from the system prompt. -->
-
-You are Sakura.
 ```
 
-Shiomi 只在创建模板时填入名称。已有文件即使为空也不补写或覆盖。加载入口时，只从交给模型的内容中移除与上面完全一致的模板注释，保留用户改写的注释和其他注释，磁盘原文不变。
+已有文件即使为空也不补写或覆盖。加载入口时，只从交给模型的内容中移除与上面完全一致的模板注释，保留用户改写的注释和其他注释，磁盘原文不变。
 
 ### 加载顺序与 /system
 
@@ -317,7 +316,7 @@ Ctrl+G 中止整个 Launch，2 只拒绝选中的调用。中止后以 `Landing:
 
 ### 一次发言与一次回应
 
-一次用户发言对应一次 Agent 回应。TUI 在每个 Launch 的首个回应元素上方显示一次实例名和时间，例如 `Sakura / 12-22 11:01`。思考、正文和工具按出现顺序排列，跨 Burn 也不重复标题。各元素仍可单独选择，正文编辑和工具展开沿用原有边界。
+一次用户发言对应一次 Agent 回应。TUI 在每个 Launch 的首个回应元素上方显示一次角色和时间，例如 `Agent / 12-22 11:01`。思考、正文和工具按出现顺序排列，跨 Burn 也不重复标题。各元素仍可单独选择，正文编辑和工具展开沿用原有边界。
 
 思考用灰色竖线标注。收到空思考块时显示 `│ 思考（无可见内容）`。没有思考块时不添加提示。空正文同样在后续元素出现或本轮落定后用灰色显示 `正文（无可见内容）`，可选择和编辑。编辑器读取原始空字符串，提示不写入历史。
 

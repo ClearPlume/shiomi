@@ -51,7 +51,6 @@ struct Row {
 
 pub struct Tui<F> {
     startup: Vec<Line<'static>>,
-    agent_name: String,
     session: Session<F>,
     textarea: TextArea<'static>,
     clipboard: Option<Clipboard>,
@@ -109,14 +108,13 @@ impl Display for Mode {
 }
 
 impl<F: Fly> Tui<F> {
-    pub fn new(mut session: Session<F>, agent_name: String) -> Self {
+    pub fn new(mut session: Session<F>) -> Self {
         session.interactive = true;
         let mut textarea = styled_textarea();
         textarea.set_placeholder_text("Write a message...");
         let mut tui = Self {
             startup: Vec::new(),
             session,
-            agent_name,
             textarea,
             clipboard: None,
             messages: Vec::new(),
@@ -346,7 +344,7 @@ impl<F: Fly> Tui<F> {
         let label = match message.kind {
             Kind::User => Some("You".fg(SKY_BLUE)),
             Kind::Status => Some("状态".yellow()),
-            _ if first_reply => Some(self.agent_name.as_str().fg(SAKURA_PINK)),
+            _ if first_reply => Some("Agent".fg(SAKURA_PINK)),
             _ => None,
         };
         if let Some(label) = label {

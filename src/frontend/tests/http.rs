@@ -261,15 +261,17 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
 // provider exists only in tests, so the production endpoint cannot be redirected.
 #[test]
 fn one_shot_messages_with_piped_input() {
+    use shiomi::app::Shiomi;
     use std::fs;
     use std::process::{Command, Stdio};
     const PORT: &str = "SHIOMI_TEST_LOOPBACK_PORT";
     if let Ok(port) = std::env::var(PORT) {
         ENDPOINT.set(SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))).unwrap();
         use clap::Parser;
-        let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--cwd", "."]).unwrap();
+        let home = std::env::var("SHIOMI_TEST_HOME").unwrap();
+        let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--home", &home, "--cwd", "."]).unwrap();
         let result = crate::session(
-            shiomi::app::Shiomi::from_env(shiomi::tool::builtins()).unwrap(),
+            Shiomi::open(Shiomi::resolve_home(cli.home).unwrap(), shiomi::tool::builtins()).unwrap(),
             Messages,
             LocalProvider(DS::default()),
             LocalModel(DeepSeek::Flash),
@@ -299,6 +301,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
     let home = std::env::temp_dir().join(format!("shiomi-oneshot-{}", std::process::id()));
     fs::create_dir(&home).unwrap();
     let config = home.join("settings.toml");
+    fs::create_dir(home.join("system")).unwrap();
+    fs::write(home.join("system/AGENTS.md"), "You are Sakura.").unwrap();
     for policy in ["ask", "allow", "disabled"] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -307,11 +311,12 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
             let second = (policy != "ask").then(|| reply(&listener, ANSWER));
             (first, second)
         });
-        fs::write(&config, format!("[agent]\nname = 'Sakura'\n[tools]\nget_time = \"{policy}\"")).unwrap();
+        fs::write(&config, format!("[tools]\nget_time = \"{policy}\"")).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "frontend::tests::http::one_shot_messages_with_piped_input", "--nocapture"])
             .env(PORT, port.to_string())
-            .env("AGENT_HOME", &home)
+            .env("SHIOMI_TEST_HOME", &home)
+            .env("AGENT_HOME", home.join("ignored"))
             .env("AGENT_NAME", "IgnoredLegacyName")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

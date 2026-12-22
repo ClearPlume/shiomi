@@ -10,6 +10,7 @@ use shiomi::catalog::{CatalogReport, ProviderId};
 use shiomi::error::Error;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
+use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
@@ -32,13 +33,13 @@ fn detail(report: &CatalogReport) -> String {
     }
 }
 
-pub fn one_shot() -> Result<Shiomi, Error> {
+pub fn one_shot(home: PathBuf) -> Result<Shiomi, Error> {
     let interactive = std::io::stderr().is_terminal();
     let reports = Mutex::new(Vec::new());
     let total = PROVIDERS.len();
     eprintln!("Preflight");
-    let app = Preflight::run(shiomi::tool::builtins(), |event| match event {
-        Progress::Configured(name) => eprintln!("  ✓ 实例配置 · {name}"),
+    let app = Preflight::run(home, shiomi::tool::builtins(), |event| match event {
+        Progress::Configured(home) => eprintln!("  ✓ 实例配置 · {}", home.display()),
         Progress::SystemReady => {
             eprintln!("  ✓ 系统指令入口");
             if interactive {
@@ -74,7 +75,7 @@ fn one_shot_summary(reports: &[CatalogReport]) -> String {
 
 #[derive(Default)]
 struct Screen {
-    name: Option<String>,
+    home: Option<PathBuf>,
     system: bool,
     reports: BTreeMap<ProviderId, CatalogReport>,
 }
@@ -82,7 +83,7 @@ struct Screen {
 impl Screen {
     fn update(&mut self, event: Progress) {
         match event {
-            Progress::Configured(name) => self.name = Some(name),
+            Progress::Configured(home) => self.home = Some(home),
             Progress::SystemReady => self.system = true,
             Progress::Catalog(report) => {
                 self.reports.insert(report.provider, report);
@@ -103,15 +104,15 @@ impl Screen {
             Line::default(),
             Line::from(vec![
                 "  ".into(),
-                if self.name.is_some() { done.clone() } else { spinner.clone() },
+                if self.home.is_some() { done.clone() } else { spinner.clone() },
                 " 实例配置  ".into(),
-                self.name.clone().unwrap_or_default().cyan(),
+                self.home.as_ref().map(|p| p.display().to_string()).unwrap_or_default().cyan(),
             ]),
             Line::from(vec![
                 "  ".into(),
                 if self.system {
                     done.clone()
-                } else if self.name.is_some() {
+                } else if self.home.is_some() {
                     spinner.clone()
                 } else {
                     pending.clone()
@@ -156,10 +157,10 @@ pub struct Ready {
     pub summary: Vec<Line<'static>>,
 }
 
-pub fn tui(terminal: &mut DefaultTerminal) -> Result<Option<Ready>, Error> {
+pub fn tui(terminal: &mut DefaultTerminal, home: PathBuf) -> Result<Option<Ready>, Error> {
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        Preflight::run(shiomi::tool::builtins(), |progress| {
+        Preflight::run(home, shiomi::tool::builtins(), |progress| {
             let _ = tx.send(progress);
         })
     });
@@ -191,7 +192,7 @@ pub fn tui(terminal: &mut DefaultTerminal) -> Result<Option<Ready>, Error> {
 fn progress_groups_providers_and_keeps_order_when_results_race() {
     use ratatui::{Terminal, backend::TestBackend};
     let mut screen = Screen::default();
-    screen.update(Progress::Configured("Sakura".into()));
+    screen.update(Progress::Configured("example-home".into()));
     screen.update(Progress::SystemReady);
     screen.update(Progress::Catalog(CatalogReport {
         provider: ProviderId::Xiaomi,
@@ -219,6 +220,7 @@ fn progress_groups_providers_and_keeps_order_when_results_race() {
         .chunks(90)
         .map(|row| row.iter().map(|c| c.symbol()).collect::<String>().replace(' ', ""))
         .collect();
+    assert!(lines[2].contains("实例配置example-home"));
     assert!(lines[4].contains("模型目录3/7"));
     assert!(lines[5].contains("├─✓DeepSeek0个模型"));
     assert!(lines[6].contains("├─!Google使用缓存·2个模型·超时"));

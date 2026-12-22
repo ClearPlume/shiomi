@@ -10,20 +10,14 @@
 
 OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-实例默认使用 `~/.shiomi`，可通过 `AGENT_HOME` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
+实例默认使用 `~/.shiomi`，可通过 `--home` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
-配置好 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`，示例会在结束后恢复原环境变量。
+配置好 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`。
 
 ```powershell
-$previous = $env:AGENT_HOME
 $demo = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
-try {
-    $env:AGENT_HOME = $demo.FullName
-    Copy-Item -LiteralPath "$PWD\docs\one-shot.toml" -Destination (Join-Path $env:AGENT_HOME "settings.toml")
-    "请调用 get_time 并原样返回当前时间。" | cargo run --locked -- one-shot
-} finally {
-    $env:AGENT_HOME = $previous
-}
+Copy-Item -LiteralPath "$PWD\docs\one-shot.toml" -Destination (Join-Path $demo.FullName "settings.toml")
+"请调用 get_time 并原样返回当前时间。" | cargo run --locked -- one-shot --home $demo.FullName
 ```
 
 [本地 HTTP 测试](../src/frontend/tests/http.rs) 用管道向子进程发送问题，检查三种权限、退出状态、声明和下一次请求中的签名、调用与时间结果。运行 `cargo test --locked --all-targets` 不会触发默认忽略的外部服务商测试。
@@ -74,7 +68,7 @@ try {
 
 ### 实例配置与系统指令验收
 
-[CLI](../src/main.rs) 通过 [Preflight](../src/app/preflight.rs) 启动，[服务商测试](../tests/common/mod.rs) 通过 [Shiomi::from_env](../src/app.rs) 跳过目录刷新。两条路径都读取实例设置，启动时确保固定入口存在。[Craft::fly](../src/flight.rs) 在进入多步循环前通过 `Shiomi::briefing` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。指令文件内容在每次 Launch 开始时重新读取，文件间用两个换行符分隔，不添加标题。
+[CLI](../src/main.rs) 通过 [Preflight](../src/app/preflight.rs) 启动，[服务商测试](../tests/common/mod.rs) 通过 [Shiomi::open](../src/app.rs) 读取默认实例设置，跳过目录刷新。CLI 启动时确保固定入口存在。[Craft::fly](../src/flight.rs) 在进入多步循环前通过 `Shiomi::briefing` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。指令文件内容在每次 Launch 开始时重新读取，文件间用两个换行符分隔，不添加标题。
 
 [OneShot 回环测试](../src/frontend/tests/http.rs) 使用临时工作区并检查工具回传前后的系统指令。
 
@@ -86,8 +80,8 @@ try {
 
 | 临时目录中的操作 | 预期结果 |
 |---|---|
-| 指定 `AGENT_HOME`，再修改 `[agent]` 的 `name` 并重启 | 启动进度显示新名称，home 和原有系统指令保持不变。旧的 `AGENT_NAME` 不生效 |
-| 只配置 `[agent]` 的 `name = "Sakura"`，再修改入口并重启 | 自动生成 `system/AGENTS.md`，首次 briefing 包含 `You are Sakura.`。重启保留用户修改 |
+| 运行 `shiomi --home ~/.shiomi/Sakura tui --cwd .` | 启动进度显示实例目录，工作目录为启动目录。旧环境变量不影响选择 |
+| 在空目录启动，再编辑入口并重启 | 自动生成的 `system/AGENTS.md` 只含注释，首次 briefing 无身份指令。写入 `You are Sakura.` 后下次 Launch 即可读到，重启保留原文 |
 | 保留模板注释，另加自写注释，再改写模板注释 | 仅精确匹配的模板注释从 briefing 中移除。自写和改写的注释保留，文件原文不变 |
 | 清空入口且不启用其他文件 | 重启不补写，briefing 为空 |
 | 新增 `AAA.md`，在 `/system` 查看、启用、移动、禁用 | 入口始终置顶且不可禁用。新文件默认禁用，启用后按列表顺序拼接，禁用后磁盘文件仍在 |
@@ -130,7 +124,7 @@ CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文�
 - `A/demo` 含 `a.txt` 和内容为 new 的 `same.txt`，`B/demo` 含 `b.txt` 和内容为 old 的 `same.txt`。将前者合并到后者，开启覆盖，复制时另开递归。目标应同时保留 a、b 两个文件，`same.txt` 内容为 new。复制后源目录不变，移动后源目录消失。嵌套同名子目录也按此检查。
 - 文件和目录同名时，即使开启覆盖也不能互相替换。模拟成功处理一项后下一项失败，核对磁盘、历史结果和下一次请求，确认已完成的操作没有回滚，错误中能看到已完成项、失败路径和原因。
 
-[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。TUI 在流式预览中为思考块保留位置，后续元素出现或本轮落定时，仍为空的思考显示为“│ 思考（无可见内容）”。每轮只显示一次实例名和回应时间，见[一次发言与一次回应](design.md#一次发言与一次回应)。OneShot 跳过空思考增量。
+[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。TUI 在流式预览中为思考块保留位置，后续元素出现或本轮落定时，仍为空的思考显示为“│ 思考（无可见内容）”。每轮只显示一次 `Agent` 和回应时间，见[一次发言与一次回应](design.md#一次发言与一次回应)。OneShot 跳过空思考增量。
 
 [Chat Completions](../src/protocol/chat_completions.rs) 按首次出现顺序给调用分配本地位置，按 tool_calls[].index 接收交错的参数片段。assistant 的 tool_calls 后每个结果独占一条 tool 消息，缺少 id 时用本地 identity。启用工具时，按 [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) 回传各轮的 reasoning_content，含未调用工具的回答。Echo 记录字段来源，普通 reasoning 仅展示。
 
@@ -203,7 +197,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 #### 启动进度验收
 
-在 `settings.toml` 中设置 `[agent]` 的 `name`，按[凭据规则](design.md#服务商凭据)在实例设置中填写密钥或环境变量引用。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
+按[凭据规则](design.md#服务商凭据)在实例设置中填写密钥或环境变量引用。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
 
 OneShot 在终端的 stderr 上原地更新模型目录完成数。全部返回后，目录标题标记为 `✓`，有异常时为 `!`，下方按完成顺序列出各家结果。最后输出 `✓ Preflight 完成` 再读取 stdin。重定向 stderr 时省略原地刷新。终端输入支持多行，Enter 换行。在空行按 Ctrl+Z 再按 Enter（Windows）或按 Ctrl+D（Unix）发送。操作提示只在 stdin 为终端时写到 stderr，管道和文件输入仍读到 EOF。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
 

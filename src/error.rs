@@ -26,7 +26,4 @@ pub enum Error {
 pub enum ConfigError {
     #[error(transparent)]
     ParseError(#[from] dotenvy::Error),
-
-    #[error("{0} not set")]
-    NotSet(&'static str),
 }

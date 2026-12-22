@@ -28,6 +28,10 @@ struct Cli {
     #[arg(value_enum)]
     shell: Shell,
 
+    /// Instance directory (defaults to ~/.shiomi).
+    #[arg(long)]
+    home: Option<std::path::PathBuf>,
+
     /// Session working directory (defaults to the agent home).
     #[arg(long)]
     cwd: Option<std::path::PathBuf>,
@@ -47,17 +51,17 @@ fn run() -> Result<(), Error> {
     env_logger::init();
 
     let cli = Cli::parse();
+    let home = shiomi::app::Shiomi::resolve_home(cli.home)?;
     match cli.shell {
         Shell::OneShot => {
-            let app = frontend::preflight::one_shot()?;
+            let app = frontend::preflight::one_shot(home)?;
             OneShot::new(start(app, cli.reasoning, cli.cwd)?).run()
         }
         Shell::Tui => ratatui::run(|terminal| {
-            let Some(frontend::preflight::Ready { app, summary }) = frontend::preflight::tui(terminal)? else {
+            let Some(frontend::preflight::Ready { app, summary }) = frontend::preflight::tui(terminal, home)? else {
                 return Ok(());
             };
-            let name = app.name().to_owned();
-            let mut tui = Tui::new(start(app, cli.reasoning, cli.cwd)?, name);
+            let mut tui = Tui::new(start(app, cli.reasoning, cli.cwd)?);
             tui.main_loop(terminal, summary)
         }),
     }
@@ -102,5 +106,17 @@ where
     }
     fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error> {
         self.fly(program, directive, environment, pilot)
+    }
+}
+
+#[test]
+fn home_and_cwd_are_independent_for_both_frontends() {
+    for shell in ["tui", "one-shot"] {
+        let cli = Cli::try_parse_from(["shiomi", "--home", "instance", shell, "--cwd", "project"]).unwrap();
+        assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("instance")));
+        assert_eq!(cli.cwd.as_deref(), Some(std::path::Path::new("project")));
+        let cli = Cli::try_parse_from(["shiomi", shell, "--home", "instance"]).unwrap();
+        assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("instance")));
+        assert!(cli.cwd.is_none());
     }
 }
