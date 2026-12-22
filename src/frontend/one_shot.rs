@@ -22,6 +22,9 @@ impl<F: Fly> OneShot<F> {
         let mut thinking = None;
         while self.session.busy() {
             let Some(delta) = self.session.next_delta(true)? else { continue };
+            if matches!(&delta, Delta::Reasoning(text) if text.is_empty()) {
+                continue;
+            }
             let is_reasoning = matches!(delta, Delta::Reasoning(_));
             if !matches!(delta, Delta::Text(_) | Delta::Reasoning(_) | Delta::ToolCall { .. }) {
                 continue;

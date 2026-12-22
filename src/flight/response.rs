@@ -150,7 +150,6 @@ impl<P: Protocol> Response<P> {
 
 fn display_delta<P: Protocol>(index: usize, kind: &PieceKind) -> Option<Delta> {
     match kind {
-        PieceKind::Reasoning(reasoning) if reasoning.is_empty() => None,
         PieceKind::Reasoning(reasoning) => Some(Delta::Reasoning(reasoning.clone())),
         PieceKind::Text(text) => Some(Delta::Text(text.clone())),
         PieceKind::ToolCallStart { id, name } => Some(Delta::ToolCall {

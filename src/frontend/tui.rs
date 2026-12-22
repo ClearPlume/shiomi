@@ -161,8 +161,6 @@ impl<F: Fly> Tui<F> {
                 for (i, element) in burn.output.iter().enumerate() {
                     let (kind, target, content) = match &element.content {
                         Content::Text(text) => (Kind::Text, Some(Target::Text(turn, b, i)), text.clone()),
-                        // Signature-only blocks stay in Program, but have no visible row.
-                        Content::Reasoning(text) if text.is_empty() => continue,
                         Content::Reasoning(text) => (Kind::Reasoning, None, text.clone()),
                         Content::ToolCall(call) => {
                             let mut tool = ToolRow::new(call.clone(), None);
@@ -331,23 +329,7 @@ impl<F: Fly> Tui<F> {
         let message = &self.messages[index];
         let next = self.messages.get(index + 1);
         let selected = index == self.selected && matches!(self.mode, Mode::Select | Mode::Approve | Mode::Note(_));
-        if let Some(tool) = &message.tool {
-            let mut lines = tool.lines(selected, self.chat_area.width, self.session.batch());
-            if next.is_some_and(|row| row.kind != Kind::Tool) {
-                lines.push(Line::default());
-            }
-            return lines;
-        }
-        // 初始化
         let mut lines = Vec::new();
-        let label = match message.kind {
-            Kind::Status => "状态".yellow(),
-            Kind::Tool => "工具".cyan(),
-            Kind::User => "You".fg(SKY_BLUE),
-            Kind::Reasoning | Kind::Text | Kind::Failure => self.agent_name.as_str().magenta(),
-        };
-        let timestamp = Span::from(message.timestamp.format("%m-%d %H:%M").to_string());
-
         if self.show_environment && message.kind == Kind::User {
             let launches = &self.session.program().launches;
             let (environment, prior) = match message.target {
@@ -359,28 +341,42 @@ impl<F: Fly> Tui<F> {
             }
         }
 
-        // 对话头
-        let mut header = Line::from(vec![if selected { "▎ ".light_blue() } else { "  ".light_blue() }, label]);
-        if message.kind == Kind::Reasoning {
-            header.push_span(" · 思考".dark_gray());
+        // A user row starts each Launch. Attach the reply header to its first
+        // element so that navigation and editing still address individual rows.
+        let first_reply = index == 0 || self.messages[index - 1].kind == Kind::User;
+        let label = match message.kind {
+            Kind::User => Some("You".fg(SKY_BLUE)),
+            Kind::Status => Some("状态".yellow()),
+            _ if first_reply => Some(self.agent_name.as_str().magenta()),
+            _ => None,
+        };
+        if let Some(label) = label {
+            lines.push(Line::from(vec![
+                if selected { "▎ ".light_blue() } else { "  ".light_blue() },
+                label,
+                " / ".into(),
+                message.timestamp.format("%m-%d %H:%M").to_string().cyan(),
+            ]));
         }
-        header.push_span(" / ");
-        header.push_span(timestamp.cyan());
-        lines.push(header);
 
-        // 正文
         let prefix = if selected { "▎>".light_blue() } else { "  ".light_blue() };
-        if message.kind == Kind::Reasoning {
-            lines.extend(prefixed(&message.content, vec![prefix, "| ".into()]).map(|line| line.dark_gray()));
+        if let Some(tool) = &message.tool {
+            lines.extend(tool.lines(selected, self.chat_area.width, self.session.batch()));
+        } else if message.kind == Kind::Reasoning {
+            let text = if message.content.is_empty() && (next.is_some() || !self.session.busy()) {
+                "思考（无可见内容）"
+            } else {
+                &message.content
+            };
+            lines.extend(prefixed(text, vec![prefix, "│ ".into()]).map(|line| line.dark_gray()));
         } else if message.kind == Kind::Failure {
             lines.extend(prefixed(&message.content, vec![prefix]).map(|line| line.red().bold()));
         } else {
             lines.extend(prefixed(&message.content, vec![prefix]));
         }
-        if next.is_some() {
+        if next.is_some_and(|row| message.kind != Kind::Tool || row.kind != Kind::Tool) {
             lines.push(Line::default());
         }
-
         lines
     }
 }

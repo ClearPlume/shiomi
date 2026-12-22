@@ -33,7 +33,8 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     assert!(initial_view.contains("思") && initial_view.contains("答"), "{initial_view}");
     assert_eq!(tui.messages.len(), 3);
     assert_eq!(tui.messages[2].content, "答案");
-    assert!(initial_view.replace(' ', "").contains("agent·思考/"));
+    assert_eq!(initial_view.matches("agent / ").count(), 1);
+    assert!(initial_view.replace(' ', "").contains("│思考"));
     assert_eq!(terminal.backend().buffer()[(0, 0)].fg, SKY_BLUE);
     assert_eq!(terminal.backend().buffer()[(2, 1)].fg, SKY_BLUE);
     assert!(!initial_view.contains("<environment_context>"));
@@ -259,7 +260,8 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert!(view.contains("只读") && view.contains("待审批3"), "{view}");
     press(&mut tui, [Char('s'), Char('g'), Char('e'), Esc]);
     assert!(tui.mode == Mode::Approve);
-    assert_eq!(tui.selected, 1);
+    assert_eq!(tui.selected, 2);
+    assert!(screen(&mut tui).contains("│思考（无可见内容）"));
     assert_eq!(tui.textarea.lines(), ["草"]);
     assert_eq!(tui.session.overrides["get_time"], Policy::Ask);
     press(&mut tui, [Char('2'), Char('p'), Char('p')]);
@@ -318,7 +320,13 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     assert_eq!(fs::read(&path).unwrap(), saved);
     let trajectory = &tui.session.program().launches[1].trajectory;
     assert_eq!(trajectory.len(), 3);
-    assert!(tui.messages.iter().all(|row| row.kind != Kind::Reasoning));
+    let history = (0..tui.messages.len())
+        .flat_map(|i| tui.message_to_lines(i))
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(history.matches("test / ").count(), 2);
+    assert_eq!(history.matches("│ 思考（无可见内容）").count(), 3);
     assert!(matches!(&trajectory[0].output[0].content, Content::Reasoning(text) if text.is_empty()));
     let results = &trajectory[0].results;
     assert!(matches!(results[0].outcome, Outcome::Executed { grant: Grant::Policy, .. }));
@@ -369,7 +377,9 @@ fn partial_arguments_are_indexed_and_browsing_stays_put() {
     });
     tui.bottom();
     press(&mut tui, [Esc, Home, Char(' ')]);
-    assert!(screen(&mut tui).contains("参数partial"));
+    let view = screen(&mut tui);
+    assert!(view.contains("参数partial"));
+    assert_eq!(view.matches("test/").count(), 1);
     assert!(tui.messages[1].tool.as_ref().unwrap().call.arguments.is_empty());
     tui.preview(Delta::Started {
         identity: "7".into(),
