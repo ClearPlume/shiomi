@@ -102,12 +102,16 @@ pub trait Tool {
 
 [Provider::models](../src/provider.rs) 返回 `Result<Vec<ModelInfo>, Error>`。每家负责列表地址、认证、响应解析和必要的翻页。任一页失败就返回错误。响应格式一致的服务商可复用 [私有函数](../src/provider/models.rs)。目录层只接收完整列表，不接触分页游标。`ProviderId` 用于标识服务商，不负责分派响应解析。
 
+[Preflight](../src/app/preflight.rs) 解析实例设置、确保系统指令入口存在，再并行准备各家目录。每家完成立即报告结果，全部完成后将目录交给 Shiomi 共享。TUI 在后台运行 Preflight，主线程接收事件并绘制进度，OneShot 直接向 stderr 报告。
+
+Settings 保留原始密钥配置。构造服务商时解析[实例凭据](design.md#服务商凭据)，目录请求由服务商自己认证。对话请求中 Craft 通过 `Serves<P>::headers(&self)` 取得认证头。当前 CLI 从 DeepSeek 目录克隆服务商用于静态 Flash 请求，两种请求共用同一份凭据。
+
 ### 模型目录的目标类型
 
 [目录层](../src/catalog.rs)已实现 `Catalogs`、`Catalog<V>` 和 `Model<V>`。`CatalogProvider` 给参与目录加载的服务商绑定固定的 `ProviderId`，用于选择缓存文件和核对文件归属。当前请求仍使用静态模型。接入[模型目录与预设](design.md#模型目录与预设)时删除静态模型家族枚举和 `ModelFor<V>`。保留服务商和协议各自的 Rust 类型。配置里的 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
 
 - Shiomi 共享各服务商的 `Catalog<V>`。目录持有服务商实例、上次成功更新时间和 `ModelInfo` 列表。条目保留原始 ID 及可选的名称、描述和发布时间。
-- `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，现有服务商都是零大小类型，无需 `PhantomData`。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。
+- `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，克隆服务商时通过 `Arc<str>` 共享凭据。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。
 - `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。空会话选择成功时同步更新执行器和 Program 的 Binding。未选择时允许浏览设置，不构造虚假模型或发起请求。
 
 ```rust

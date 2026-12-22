@@ -50,6 +50,7 @@ struct Row {
 }
 
 pub struct Tui<F> {
+    startup: Vec<Line<'static>>,
     agent_name: String,
     session: Session<F>,
     textarea: TextArea<'static>,
@@ -113,6 +114,7 @@ impl<F: Fly> Tui<F> {
         let mut textarea = styled_textarea();
         textarea.set_placeholder_text("Write a message...");
         let mut tui = Self {
+            startup: Vec::new(),
             session,
             agent_name,
             textarea,
@@ -284,12 +286,8 @@ impl<F: Fly> Tui<F> {
         self.scroll_offset = self.messages_height.saturating_sub(self.chat_area.height);
     }
 
-    pub fn run(mut self) -> Result<(), Error> {
-        ratatui::run(|terminal| self.main_loop(terminal))?;
-        Ok(())
-    }
-
-    fn main_loop(&mut self, terminal: &mut DefaultTerminal) -> Result<(), Error> {
+    pub fn main_loop(&mut self, terminal: &mut DefaultTerminal, startup: Vec<Line<'static>>) -> Result<(), Error> {
+        self.startup = startup;
         while self.running {
             terminal.draw(|frame| self.render(frame))?;
             self.events()?;

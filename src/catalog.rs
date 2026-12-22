@@ -100,6 +100,10 @@ impl<V: CatalogProvider> Catalog<V> {
         catalog
     }
 
+    pub fn provider(&self) -> &V {
+        &self.provider
+    }
+
     pub fn updated_at(&self) -> Option<DateTime<Utc>> {
         self.snapshot.as_ref().map(|s| s.updated_at)
     }
@@ -173,16 +177,36 @@ pub struct Catalogs {
     pub xiaomi: Catalog<Xiaomi>,
 }
 
+pub struct CatalogReport {
+    pub provider: ProviderId,
+    pub count: Option<usize>,
+    pub error: Option<String>,
+}
+
 impl Catalogs {
-    pub fn load(home: &Path, app: &crate::app::Shiomi) -> Self {
+    pub(crate) fn load(app: &crate::app::Shiomi, report: impl Fn(CatalogReport) + Sync) -> Self {
+        fn load<V: CatalogProvider>(
+            app: &crate::app::Shiomi,
+            build: fn(crate::provider::Credentials) -> V,
+            report: &impl Fn(CatalogReport),
+        ) -> Catalog<V> {
+            let catalog = Catalog::load(app.home().unwrap(), app.provider(build));
+            report(CatalogReport {
+                provider: V::ID,
+                count: catalog.updated_at().map(|_| catalog.models().len()),
+                error: catalog.error().map(str::to_owned),
+            });
+            catalog
+        }
+
         std::thread::scope(|scope| {
-            let deepseek = scope.spawn(|| Catalog::load(home, app.provider(DS)));
-            let google = scope.spawn(|| Catalog::load(home, app.provider(Google)));
-            let anthropic = scope.spawn(|| Catalog::load(home, app.provider(Anthropic)));
-            let openai = scope.spawn(|| Catalog::load(home, app.provider(OpenAI)));
-            let openrouter = scope.spawn(|| Catalog::load(home, app.provider(OpenRouter)));
-            let xai = scope.spawn(|| Catalog::load(home, app.provider(xAI)));
-            let xiaomi = scope.spawn(|| Catalog::load(home, app.provider(Xiaomi)));
+            let deepseek = scope.spawn(|| load(app, DS, &report));
+            let google = scope.spawn(|| load(app, Google, &report));
+            let anthropic = scope.spawn(|| load(app, Anthropic, &report));
+            let openai = scope.spawn(|| load(app, OpenAI, &report));
+            let openrouter = scope.spawn(|| load(app, OpenRouter, &report));
+            let xai = scope.spawn(|| load(app, xAI, &report));
+            let xiaomi = scope.spawn(|| load(app, Xiaomi, &report));
             Self {
                 deepseek: deepseek.join().unwrap(),
                 google: google.join().unwrap(),

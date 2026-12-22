@@ -551,3 +551,17 @@ fn consecutive_tools_share_spacing_and_keep_selection_after_expansion() {
     assert!(line.width() <= 19 && line.to_string().ends_with('…'));
     assert!(tui.scroll_offset <= tui.offsets[2] && tui.offsets[2] < tui.scroll_offset + 3);
 }
+
+#[test]
+fn startup_summary_is_only_visible_before_the_first_message() {
+    let (session, seen) = session(Opened::Live(program()));
+    let mut tui = Tui::new(session, "Test".into());
+    tui.startup = vec![Line::from("模型目录 7/7")];
+    assert!(screen(&mut tui).contains("模型目录7/7"));
+    press(&mut tui, [Char('问'), Enter]);
+    settle(&mut tui);
+    assert!(!screen(&mut tui).contains("模型目录"));
+    let (history, directive) = seen.try_recv().unwrap();
+    assert_eq!(directive, "问");
+    assert_eq!(history, serde_json::json!([]));
+}

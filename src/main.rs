@@ -13,7 +13,6 @@ use shiomi::program::launch::Launch;
 use shiomi::protocol::messages::Messages;
 use shiomi::protocol::{Protocol, Serves};
 use shiomi::provider::ModelFor;
-use shiomi::provider::deepseek::DS;
 use shiomi::request::Reasoning;
 use shiomi::store::Opened;
 
@@ -48,27 +47,40 @@ fn run() -> Result<(), Error> {
     env_logger::init();
 
     let cli = Cli::parse();
-    let reasoning = cli.reasoning;
-
-    let app = shiomi::app::Shiomi::from_env(shiomi::tool::builtins())?;
-    launch(app.clone(), cli.shell, Messages, app.provider(DS), DeepSeek::Flash, reasoning, cli.cwd)
+    match cli.shell {
+        Shell::OneShot => {
+            let app = frontend::preflight::one_shot()?;
+            OneShot::new(start(app, cli.reasoning, cli.cwd)?).run()
+        }
+        Shell::Tui => ratatui::run(|terminal| {
+            let Some(frontend::preflight::Ready { app, summary }) = frontend::preflight::tui(terminal)? else {
+                return Ok(());
+            };
+            let name = app.name().to_owned();
+            let mut tui = Tui::new(start(app, cli.reasoning, cli.cwd)?, name);
+            tui.main_loop(terminal, summary)
+        }),
+    }
 }
 
-fn launch<Pv, M, P>(
+fn start(app: shiomi::app::Shiomi, reasoning: Reasoning, cwd: Option<std::path::PathBuf>) -> Result<Session<impl Fly>, Error> {
+    let provider = app.catalogs().unwrap().deepseek.provider().clone();
+    session(app, Messages, provider, DeepSeek::Flash, reasoning, cwd)
+}
+
+fn session<Pv, M, P>(
     app: shiomi::app::Shiomi,
-    shell: Shell,
     protocol: P,
     provider: Pv,
     model: M,
     reasoning: Reasoning,
     cwd: Option<std::path::PathBuf>,
-) -> Result<(), Error>
+) -> Result<Session<Craft<P, Pv, M>>, Error>
 where
     Pv: Serves<P> + Send + Sync + 'static,
     M: ModelFor<Pv> + Send + Sync + 'static,
     P: Protocol + Send + Sync + 'static,
 {
-    let agent_name = app.name().to_owned();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let program = Program::new(craft.binding());
 
@@ -76,10 +88,7 @@ where
     if let Some(cwd) = cwd {
         session.set_cwd(&cwd)?;
     }
-    match shell {
-        Shell::OneShot => OneShot::new(session).run(),
-        Shell::Tui => Tui::new(session, agent_name).run(),
-    }
+    Ok(session)
 }
 
 impl<P, Pv, M> Fly for Craft<P, Pv, M>

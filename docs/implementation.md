@@ -74,7 +74,7 @@ try {
 
 ### 实例配置与系统指令验收
 
-[CLI](../src/main.rs) 和[服务商测试](../tests/common/mod.rs) 都通过 [Shiomi::from_env](../src/app.rs) 打开实例，启动时确保固定入口存在。[Craft::fly](../src/flight.rs) 在进入多步循环前通过 `Shiomi::briefing` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。指令文件内容在每次 Launch 开始时重新读取，文件间用两个换行符分隔，不添加标题。
+[CLI](../src/main.rs) 通过 [Preflight](../src/app/preflight.rs) 启动，[服务商测试](../tests/common/mod.rs) 通过 [Shiomi::from_env](../src/app.rs) 跳过目录刷新。两条路径都读取实例设置，启动时确保固定入口存在。[Craft::fly](../src/flight.rs) 在进入多步循环前通过 `Shiomi::briefing` 调用[指令加载器](../src/prompt.rs)。迁移时把原工具配置放到 `<home>/settings.toml`，指令文件放在 `<home>/system/`，按[设计示例](design.md#实例配置与系统指令)填写 `[system].files`。旧环境变量不再读取，旧文件不会自动搬迁。手改 TOML 后需重启实例。指令文件内容在每次 Launch 开始时重新读取，文件间用两个换行符分隔，不添加标题。
 
 [OneShot 回环测试](../src/frontend/tests/http.rs) 使用临时工作区并检查工具回传前后的系统指令。
 
@@ -153,7 +153,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 ### 模型目录与预设的实施与验收
 
-[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现各家完整列表获取、目录加载和缓存，尚未接入启动路径。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
+[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现各家完整列表获取、目录加载和缓存，已接入两个前端的启动路径。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
 
 讨论时用本机 Python 并行请求过一次七家模型列表，全部成功，共 695 条，耗时约 1.84 秒。仅供估计启动成本，不能作为 Rust 性能或目录数量的验收标准。同步 I/O 可用 `std::thread::scope` 并行拉取，避免串行累加七家等待时间。
 
@@ -195,11 +195,17 @@ cargo run --locked -- tui --cwd $project.FullName
 
 #### 目录加载与缓存
 
-[Catalogs::load(home)](../src/catalog.rs) 并行加载七家，返回各自的目录和最近一次刷新错误。单家手动刷新用 `Catalog::refresh`。成功时先按发布时间倒序排列，同一时间或无时间的条目保留原顺序，无时间的排在最后。再将 `provider`、`updated_at` 和 `models` 一起写入同目录临时文件，替换 `<home>/cache/models/<provider>.json` 成功后才更新内存。
+[Catalogs::load](../src/catalog.rs) 并行加载七家，返回各自的目录和最近一次刷新错误。单家手动刷新用 `Catalog::refresh`。成功时先按发布时间倒序排列，同一时间或无时间的条目保留原顺序，无时间的排在最后。再将 `provider`、`updated_at` 和 `models` 一起写入同目录临时文件，替换 `<home>/cache/models/<provider>.json` 成功后才更新内存。
 
 刷新失败（包括缺密钥或写入失败）时保留内存中的目录和成功时间。内存中还没有目录时尝试读缓存，拒绝损坏、服务商不符或包含空白 ID 的文件。`error()` 可与可用目录同时存在，下一次成功时清除。`updated_at() == None` 表示没有目录，可以与成功返回空列表区分。`resolve` 只接受本家目录里的原始 ID。
 
-用 `cargo test --locked --lib catalog::` 复跑[临时目录测试](../src/catalog/tests.rs)。下一步由 `Preflight` 协调实例启动，展示各家结果。
+用 `cargo test --locked --lib catalog::` 复跑[临时目录测试](../src/catalog/tests.rs)。
+
+#### 启动进度验收
+
+设置 `AGENT_NAME`，按[凭据规则](design.md#服务商凭据)配置环境变量或实例设置。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
+
+OneShot 以完成顺序向 stderr 报告各家结果。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
 
 #### 实施顺序
 

@@ -269,15 +269,15 @@ fn one_shot_messages_with_piped_input() {
         ENDPOINT.set(SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))).unwrap();
         use clap::Parser;
         let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--cwd", "."]).unwrap();
-        let result = crate::launch(
+        let result = crate::session(
             shiomi::app::Shiomi::from_env(shiomi::tool::builtins()).unwrap(),
-            crate::Shell::OneShot,
             Messages,
             LocalProvider(DS::default()),
             LocalModel(DeepSeek::Flash),
             Reasoning::Low,
             cli.cwd,
-        );
+        )
+        .and_then(|session| crate::OneShot::new(session).run());
         if let Err(error) = result {
             eprintln!("Error: {error}");
             std::process::exit(1);

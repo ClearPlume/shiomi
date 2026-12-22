@@ -1,0 +1,199 @@
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::prelude::{Color, Line, Stylize};
+use ratatui::widgets::Paragraph;
+use shiomi::app::{
+    Shiomi,
+    preflight::{Preflight, Progress},
+};
+use shiomi::catalog::{CatalogReport, ProviderId};
+use shiomi::error::Error;
+use std::collections::BTreeMap;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const PROVIDERS: [(ProviderId, &str); 7] = [
+    (ProviderId::DeepSeek, "DeepSeek"),
+    (ProviderId::Google, "Google"),
+    (ProviderId::OpenAI, "OpenAI"),
+    (ProviderId::OpenRouter, "OpenRouter"),
+    (ProviderId::Anthropic, "Anthropic"),
+    (ProviderId::XAI, "xAI"),
+    (ProviderId::Xiaomi, "Xiaomi"),
+];
+
+fn detail(report: &CatalogReport) -> String {
+    match (report.count, &report.error) {
+        (Some(n), None) => format!("{n} 个模型"),
+        (Some(n), Some(e)) => format!("使用缓存 · {n} 个模型 · {e}"),
+        (None, Some(e)) => format!("不可用 · {e}"),
+        (None, None) => "不可用".into(),
+    }
+}
+
+pub fn one_shot() -> Result<Shiomi, Error> {
+    eprintln!("Preflight");
+    Preflight::run(shiomi::tool::builtins(), |event| match event {
+        Progress::Configured(name) => eprintln!("  ✓ 实例配置 · {name}"),
+        Progress::SystemReady => eprintln!("  ✓ 系统指令入口\n  模型目录"),
+        Progress::Catalog(report) => {
+            let mark = if report.error.is_some() { "!" } else { "✓" };
+            let name = PROVIDERS.iter().find(|(id, _)| *id == report.provider).unwrap().1;
+            eprintln!("    {mark} {name:<12} {}", detail(&report));
+        }
+    })
+}
+
+#[derive(Default)]
+struct Screen {
+    name: Option<String>,
+    system: bool,
+    reports: BTreeMap<ProviderId, CatalogReport>,
+}
+
+impl Screen {
+    fn update(&mut self, event: Progress) {
+        match event {
+            Progress::Configured(name) => self.name = Some(name),
+            Progress::SystemReady => self.system = true,
+            Progress::Catalog(report) => {
+                self.reports.insert(report.provider, report);
+            }
+        }
+    }
+
+    fn lines(&self, tick: usize) -> Vec<Line<'static>> {
+        let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][tick % 10].cyan();
+        let done = "✓".green();
+        let pending = "·".dark_gray();
+        let mut rows = vec![
+            Line::from(vec![
+                "Shiomi".fg(Color::Rgb(125, 195, 255)).bold(),
+                "  —  ".dark_gray(),
+                "Preflight".bold(),
+            ]),
+            Line::default(),
+            Line::from(vec![
+                "  ".into(),
+                if self.name.is_some() { done.clone() } else { spinner.clone() },
+                " 实例配置  ".into(),
+                self.name.clone().unwrap_or_default().cyan(),
+            ]),
+            Line::from(vec![
+                "  ".into(),
+                if self.system {
+                    done.clone()
+                } else if self.name.is_some() {
+                    spinner.clone()
+                } else {
+                    pending.clone()
+                },
+                " 系统指令入口".into(),
+            ]),
+        ];
+        let count = self.reports.len();
+        let total = PROVIDERS.len();
+        let mark = if !self.system {
+            pending
+        } else if count < total {
+            spinner.clone()
+        } else if self.reports.values().any(|r| r.error.is_some()) {
+            "!".yellow()
+        } else {
+            done.clone()
+        };
+        rows.push(Line::from(vec![
+            "  ".into(),
+            mark,
+            " 模型目录  ".bold(),
+            format!("{count}/{total}").cyan(),
+        ]));
+        if self.system {
+            for (i, (id, name)) in PROVIDERS.iter().enumerate() {
+                let branch = if i + 1 == total { "    └─ " } else { "    ├─ " };
+                let (mark, status) = match self.reports.get(id) {
+                    None => (spinner.clone(), "加载中…".dark_gray()),
+                    Some(report) if report.error.is_some() => ("!".yellow(), detail(report).yellow()),
+                    Some(report) => (done.clone(), detail(report).green()),
+                };
+                rows.push(Line::from(vec![branch.dark_gray(), mark, format!(" {name:<12} ").into(), status]));
+            }
+        }
+        rows
+    }
+}
+
+pub struct Ready {
+    pub app: Shiomi,
+    pub summary: Vec<Line<'static>>,
+}
+
+pub fn tui(terminal: &mut DefaultTerminal) -> Result<Option<Ready>, Error> {
+    let (tx, rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        Preflight::run(shiomi::tool::builtins(), |progress| {
+            let _ = tx.send(progress);
+        })
+    });
+    let mut screen = Screen::default();
+    let mut tick = 0;
+    loop {
+        terminal.draw(|frame| frame.render_widget(Paragraph::new(screen.lines(tick)), frame.area()))?;
+        tick += 1;
+        match rx.recv_timeout(Duration::from_millis(90)) {
+            Ok(event) => screen.update(event),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let app = worker.join().unwrap()?;
+                let summary = screen.lines(tick).into_iter().skip(1).collect();
+                return Ok(Some(Ready { app, summary }));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if event::poll(Duration::ZERO)?
+            && let Event::Key(key) = event::read()?
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('c')
+        {
+            return Ok(None);
+        }
+    }
+}
+
+#[test]
+fn progress_groups_providers_and_keeps_order_when_results_race() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut screen = Screen::default();
+    screen.update(Progress::Configured("Sakura".into()));
+    screen.update(Progress::SystemReady);
+    screen.update(Progress::Catalog(CatalogReport {
+        provider: ProviderId::Xiaomi,
+        count: None,
+        error: Some("未配置".into()),
+    }));
+    screen.update(Progress::Catalog(CatalogReport {
+        provider: ProviderId::Google,
+        count: Some(2),
+        error: Some("超时".into()),
+    }));
+    screen.update(Progress::Catalog(CatalogReport {
+        provider: ProviderId::DeepSeek,
+        count: Some(0),
+        error: None,
+    }));
+    let mut terminal = Terminal::new(TestBackend::new(90, 16)).unwrap();
+    terminal
+        .draw(|frame| frame.render_widget(Paragraph::new(screen.lines(0)), frame.area()))
+        .unwrap();
+    let lines: Vec<String> = terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(90)
+        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>().replace(' ', ""))
+        .collect();
+    assert!(lines[4].contains("模型目录3/7"));
+    assert!(lines[5].contains("├─✓DeepSeek0个模型"));
+    assert!(lines[6].contains("├─!Google使用缓存·2个模型·超时"));
+    assert!(lines[7].contains("OpenAI加载中"));
+    assert!(lines[11].contains("└─!Xiaomi不可用·未配置"));
+}

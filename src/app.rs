@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod preflight;
 use crate::error::{ConfigError, Error};
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,7 @@ struct Resources {
     home: Option<PathBuf>,
     settings: Mutex<Settings>,
     tools: Vec<RegisteredTool>,
+    catalogs: Option<crate::catalog::Catalogs>,
     running: RwLock<()>,
 }
 
@@ -102,16 +104,24 @@ struct Resources {
 pub struct Shiomi(Arc<Resources>);
 
 impl Shiomi {
+    pub fn catalogs(&self) -> Option<&crate::catalog::Catalogs> {
+        self.0.catalogs.as_ref()
+    }
+
     pub fn from_env(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
+        let app = Self::configured(tools)?;
+        crate::prompt::ensure_entry(app.home().unwrap(), app.name())?;
+        Ok(app)
+    }
+
+    fn configured(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
         let name = std::env::var("AGENT_NAME").map_err(|_| ConfigError::NotSet("AGENT_NAME"))?;
         let home = match std::env::var_os("AGENT_HOME") {
             Some(path) if path.is_empty() => return Err(ConfigError::NotSet("AGENT_HOME").into()),
             Some(path) => PathBuf::from(path),
             None => Self::default_home(&name)?,
         };
-        let app = Self::open(name, home, tools)?;
-        crate::prompt::ensure_entry(app.home().unwrap(), app.name())?;
-        Ok(app)
+        Self::open(name, home, tools)
     }
 
     fn default_home(name: &str) -> Result<PathBuf, Error> {

@@ -96,6 +96,10 @@ impl<F: Fly> Tui<F> {
     }
 
     fn render_chat(&self, frame: &mut Frame, area: Rect) {
+        if self.messages.is_empty() {
+            frame.render_widget(Paragraph::new(self.startup.clone()), area);
+            return;
+        }
         let mut all_lines = vec![];
         let message_num = self.messages.len();
 
