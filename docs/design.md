@@ -98,7 +98,7 @@ TUI 和 OneShot 均可用 `--cwd` 指定已有目录，相对路径按进程启�
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `read_file` | `path, offset?, limit?` | 按行读取 UTF-8 文本，行号从 1 开始。返回内容、起止行号和 `has_more`，限制单次返回量 |
+| `read_file` | `path, offset?, limit?` | 按行读取 UTF-8 文本，行号从 1 开始。返回内容、起止行号和 `has_more`，默认 200 行，最多 1000 行或 64 KiB，按整行返回 |
 | `write_file` | `path, content` | 创建或完整覆盖文件，自动创建缺失的父目录 |
 | `edit_file` | `path, old_text, new_text` | 原文恰好匹配一处才替换，空的新文本表示删除匹配内容 |
 | `delete_file` | `path` | 仅删除文件 |
@@ -162,7 +162,7 @@ TUI 和 OneShot 均可用 `--cwd` 指定已有目录，相对路径按进程启�
 
 ### 工具管理与状态栏
 
-Insert 下行首输入 `/`，随输入筛选客户端命令。用 ↑↓ 选择 `/tools` 或 `/system`，按 Enter 或 Tab 打开管理页，命令不进入历史。Esc 返回聊天，保留聊天草稿和浏览位置。以下用计划中的文件工具演示布局。
+Insert 下行首输入 `/`，随输入筛选客户端命令。用 ↑↓ 选择 `/tools` 或 `/system`，按 Enter 或 Tab 打开管理页，命令不进入历史。Esc 返回聊天，保留聊天草稿和浏览位置。以下用文件工具演示布局。
 
 ```text
 工具名称          启用    全局策略    会话策略

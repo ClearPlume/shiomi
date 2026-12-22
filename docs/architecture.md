@@ -59,7 +59,7 @@ Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例
 
 ## 工具定义与运行时调用
 
-直接定义工具时实现 [Tool trait](../src/tool.rs)，通过 `RegisteredTool::new` 注册。Craft 通过工具名查找已启用的实例，当前 CLI 注册了 `get_time`。
+直接定义工具时实现 [Tool trait](../src/tool.rs)，通过 `RegisteredTool::new` 注册。Craft 通过工具名查找已启用的实例，当前 CLI 通过 `builtins()` 注册 `get_time` 和[九个文件工具](design.md#文件工具)。获准执行时，Craft 将本轮环境快照中的 `cwd` 传给工具。
 
 工具作者按下面的接口组织实现。注册时要求实例满足 `Send + Sync + 'static`，便于工作线程共享。
 
@@ -71,7 +71,7 @@ pub trait Tool {
     type Args: DeserializeOwned + JsonSchema;
     type Output: Serialize;
 
-    fn invoke(&self, args: Self::Args) -> Result<Self::Output, String>;
+    fn invoke(&self, cwd: &std::path::Path, args: Self::Args) -> Result<Self::Output, String>;
 
     fn describe_args(&self, _args: &Self::Args) -> Option<String> { None }
     fn describe_output(&self, _output: &Self::Output) -> Option<String> { None }

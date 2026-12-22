@@ -34,7 +34,7 @@ try {
 
 [内存测试](../src/tool/tests.rs) 将无参的 Ping 和接受路径、可选行数的 Read 注册到同一份 Shiomi 工具集合。`schemars` 从参数类型生成 Schema。运行时用 Serde 校验参数，保留错误字段路径。声明顶层为对象时额外拒绝位置数组，避免 Serde 把 `["a",1]` 当作路径和行数。这里没有执行完整的 JSON Schema 校验。
 
-定位工具后调用 `tool.prepare(&call.arguments)`。失败时可直接用返回的 `Outcome::InvalidArguments` 构造配对结果。成功时用 `prepared.description` 审批，取得决定后调用 `prepared.resolve(verdict)`。返回值中的 Outcome 用于 `ToolResult::new`，可选结果摘要仅供展示。中止时丢弃待执行调用并自行配对 Aborted。默认参数摘要按输入顺序展示字段，字符串结果保留原文，其他结果使用紧凑 JSON。
+定位工具后调用 `tool.prepare(&call.arguments)`。失败时可直接用返回的 `Outcome::InvalidArguments` 构造配对结果。成功时用 `prepared.description` 审批，取得决定后调用 `prepared.resolve(cwd, verdict)`。返回值中的 Outcome 用于 `ToolResult::new`，可选结果摘要仅供展示。中止时丢弃待执行调用并自行配对 Aborted。默认参数摘要按输入顺序展示字段，字符串结果保留原文，其他结果使用紧凑 JSON。
 
 ### 2. 接通全局工具、Craft 循环和批量审批
 
@@ -98,7 +98,7 @@ try {
 
 [Session](../src/frontend/session.rs) 保存当前的 `home` 和 `cwd`。运行 `cargo run --locked -- tui --cwd .` 可选用启动目录。OneShot 同样支持 `--cwd`，指定的目录必须存在。省略该选项时使用实例 home。切换目录不修改进程工作目录。
 
-发送时先复制会话环境，[Craft::fly](../src/flight.rs) 将其存入 [Launch](../src/program/launch.rs)。[协议](../src/protocol.rs) 每次请求按保留的历史和当前轮重算环境变化点。TUI 进入选择模式后按 e 显示或隐藏环境块，展开的内容不进入用户输入。见[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。下表最后一项工具行间距留待下一阶段。
+发送时先复制会话环境，[Craft::fly](../src/flight.rs) 将其存入 [Launch](../src/program/launch.rs)。[协议](../src/protocol.rs) 每次请求按保留的历史和当前轮重算环境变化点。TUI 进入选择模式后按 e 显示或隐藏环境块，展开的内容不进入用户输入。见[请求回环测试](../src/frontend/tests/http.rs)和 [TUI 测试](../src/frontend/tui/tests.rs)。
 
 | 场景 | 验收点 |
 |---|---|
@@ -108,15 +108,21 @@ try {
 | 查看环境 | 默认聊天列表无额外可编辑行，能主动查看发给模型的环境内容 |
 | 思考、连续两个工具、思考 | 工具组前后各空一行，组内紧排。审批与历史展开都不重复标题，仍能查看完整参数和结果 |
 
-当前 [TUI](../src/frontend/tui.rs) 对工具行提前返回，普通消息自行追加空行。[工具行](../src/frontend/tui/tools.rs) 在成功摘要中显示授权来源，展开后重复标题。调整时同时核对渲染、选择和滚动使用的行数。
+[TUI](../src/frontend/tui.rs) 用同一个函数生成渲染和滚动定位所需的行。[工具行](../src/frontend/tui/tools.rs) 以青色显示工具名，成功时显示结果摘要，展开后可查看授权来源、完整参数和结果。拒绝用黄色，执行失败用红色。
 
 ### 3. 接入内置工具和协议
 
-在已有的 `get_time` 之外，用 Rust 实现[九个文件工具](design.md#文件工具)。工具负责解释路径，Craft 不猜测路径字段。Shell 和 MCP 留待后续。
+CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文件工具](../src/tool/files.rs) 在审批通过后按本轮 `cwd` 解释路径。Shell 和 MCP 留待后续。
+
+`read_file` 的 `offset` 是从 1 开始的行号，默认取 200 行，最多 1000 行。每页最多 64 KiB 原文，保留原换行符。若 `has_more` 为真，下一页从 `end_line + 1` 开始。单行超过上限时会报错。`edit_file` 要求非空原文恰好出现一次，重叠匹配也计入。
+
+[移动和复制](../src/tool/files/transfer.rs) 要求目标父目录已存在。移动使用系统重命名，跨卷失败时不自动复制再删除。逐项合并按文件名排序，遇到符号链接等非普通条目时报错。使用 `same-file` 识别源和目标指向同一文件的情形，避免覆盖时截断源。长路径摘要缩短两端，审批时用 Space 查看原始路径。
+
+[临时目录测试](../src/tool/files/tests.rs) 和本地 HTTP 回环覆盖以下场景。
 
 用两个不同的临时目录模拟 `cwd` 和 `home`，分别放入内容不同的同名文件。用相对路径读写、列目录和删除，验证只影响 `cwd` 下的目标。再用绝对路径写入 `home`，验证 Ask 时提交前文件不变，允许后覆盖原内容，拒绝时保留原内容。核对模型收到的环境块只有 `home` 和 `cwd`。
 
-补充文件工具验收。分页读取检查 `has_more` 和续读位置，编辑时零匹配和多处匹配均应保持原文。验证递归建目录、非递归列目录、默认拒删非空目录和显式递归删除。注册新工具后，禁用 `get_time` 的测试只应断言它不在声明中，其他启用项仍可见。
+分页读取检查 `has_more` 和续读位置，编辑时零匹配和多处匹配均应保持原文。验证递归建目录、非递归列目录、默认拒删非空目录和显式递归删除。禁用 `get_time` 后，声明中仍有九个文件工具。
 
 按[文件工具](design.md#文件工具)的同一套规则分别验证移动和复制，每次重建临时目录。
 
@@ -126,7 +132,14 @@ try {
 
 [Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。Chat Completions 和 Generate Content 的工具协议后续再接。
 
-扩展[本地 HTTP 测试](../src/frontend/tests/http.rs)，在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
+[本地 HTTP 测试](../src/frontend/tests/http.rs) 在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
+
+真实文件工具实验由作者进行。配置好实例和服务商后，在仓库中运行以下 PowerShell 命令，用独立的空目录试跑上述问题。默认 Ask，可在审批时按 Space 检查完整参数。工作目录只决定相对路径的基准，绝对路径仍可访问其他位置。
+
+```powershell
+$project = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+cargo run --locked -- tui --cwd $project.FullName
+```
 
 ### 工具阶段之后
 
@@ -141,10 +154,11 @@ try {
 
 ## 收尾验证
 
-本次接入 TUI 审批与工具管理后，`cargo check --locked --all-targets` 通过，`cargo test --locked --all-targets` 共 80 项通过，20 项真实服务商测试默认忽略。验证分三层。
+接入九个文件工具后，`cargo check --locked --all-targets` 通过，`cargo test --locked --all-targets` 共 95 项通过，20 项真实服务商测试默认忽略。验证分四层。
 
 | 验证方式 | 覆盖内容 |
 | --- | --- |
+| [文件工具](../src/tool/files/tests.rs) | 临时目录、审批、分页、编辑、移动与复制、合并失败和路径别名 |
 | [内存流](../src/flight/tests.rs) | 分块、同帧结束、长度限制、断流、中止和历史组装 |
 | [模拟 Fly](../src/frontend/tests.rs) 和 [TUI 按键](../src/frontend/tui/tests.rs) | 历史截断、只读保护、失败后拦截发送、保留草稿、重试和编辑后续聊 |
 | [本地 HTTP](../src/frontend/tests/http.rs) | 三种协议的请求 JSON、SSE 增量、本地历史和正文修订后的第二次请求 |
