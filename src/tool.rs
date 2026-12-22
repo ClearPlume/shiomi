@@ -1,10 +1,12 @@
 pub mod describe;
+mod files;
 pub mod get_time;
 
 use crate::tool::describe::{ArgumentsInfo, summary};
 use schemars::{JsonSchema, schema_for};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use std::path::Path;
 
 #[derive(Serialize, Clone)]
 pub struct ToolSpec {
@@ -20,7 +22,7 @@ pub trait Tool {
     type Args: DeserializeOwned + JsonSchema;
     type Output: Serialize;
 
-    fn invoke(&self, args: Self::Args) -> Result<Self::Output, String>;
+    fn invoke(&self, cwd: &Path, args: Self::Args) -> Result<Self::Output, String>;
 
     fn describe_args(&self, _args: &Self::Args) -> Option<String> {
         None
@@ -71,8 +73,8 @@ impl<T: Tool> Prepare for T {
         };
         Ok(PreparedCall {
             description,
-            invoke: Box::new(move || {
-                let output = self.invoke(args)?;
+            invoke: Box::new(move |cwd| {
+                let output = self.invoke(cwd, args)?;
                 let detail = match serde_json::to_value(&output).map_err(|error| error.to_string())? {
                     Value::String(text) => text,
                     other => other.to_string(),
@@ -84,20 +86,22 @@ impl<T: Tool> Prepare for T {
     }
 }
 
+type Invoke<'a> = dyn FnOnce(&Path) -> Result<(String, String), String> + 'a;
+
 /// Holds the validated arguments until approval. Dropping it has no side effects.
 pub struct PreparedCall<'a> {
     pub description: String,
-    invoke: Box<dyn FnOnce() -> Result<(String, String), String> + 'a>,
+    invoke: Box<Invoke<'a>>,
 }
 
 impl PreparedCall<'_> {
     /// Keep the display summary separate from the full outcome sent to the model.
-    pub fn resolve(self, verdict: Verdict) -> (Outcome, Option<String>) {
+    pub fn resolve(self, cwd: &Path, verdict: Verdict) -> (Outcome, Option<String>) {
         let grant = match verdict {
             Verdict::Deny(note) => return (Outcome::Denied(note), None),
             Verdict::Allow(grant) => grant,
         };
-        let (success, detail, description) = match (self.invoke)() {
+        let (success, detail, description) = match (self.invoke)(cwd) {
             Ok((detail, description)) => (true, detail, description),
             Err(error) => {
                 let description = summary(&error);
@@ -161,3 +165,9 @@ impl ToolResult {
 
 #[cfg(test)]
 mod tests;
+
+pub fn builtins() -> Vec<RegisteredTool> {
+    let mut tools = vec![RegisteredTool::new(get_time::GetTime)];
+    tools.extend(files::tools());
+    tools
+}

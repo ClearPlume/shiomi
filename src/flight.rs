@@ -154,7 +154,7 @@ fn run_launch<P: Protocol>(
             Ok(burn) => burn,
             Err(e) => return launch.fail(e),
         };
-        let decision = resolve_batch(app, &mut burn, pilot);
+        let decision = resolve_batch(app, &launch.environment.cwd, &mut burn, pilot);
         let stop = burn.stop;
         let calls = !burn.results.is_empty();
         launch.trajectory.push(burn);
@@ -184,7 +184,7 @@ fn receive<P: Protocol>(mut response: Response<P>, pilot: &impl Pilot) -> Result
 }
 
 // Prepared closures borrow the registry and stay on this thread. Only the review crosses the channel.
-fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bool, Error> {
+fn resolve_batch(app: &Shiomi, cwd: &std::path::Path, burn: &mut Burn, pilot: &impl Pilot) -> Result<bool, Error> {
     let mut prepared = Vec::new();
     let mut items = Vec::new();
     for element in &mut burn.output {
@@ -263,7 +263,7 @@ fn resolve_batch(app: &Shiomi, burn: &mut Burn, pilot: &impl Pilot) -> Result<bo
                 position: i + 1,
                 total,
             });
-            (result.outcome, result.description) = ready.resolve(Verdict::Allow(grant));
+            (result.outcome, result.description) = ready.resolve(cwd, Verdict::Allow(grant));
         }
         pilot.telemetry(Delta::Finished(result.clone()));
     }

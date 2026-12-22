@@ -16,7 +16,6 @@ use shiomi::provider::ModelFor;
 use shiomi::provider::deepseek::DS;
 use shiomi::request::Reasoning;
 use shiomi::store::Opened;
-use shiomi::tool::{RegisteredTool, get_time::GetTime};
 
 fn main() {
     if let Err(err) = run() {
@@ -67,7 +66,7 @@ where
     M: ModelFor<Pv> + Send + Sync + 'static,
     P: Protocol + Send + Sync + 'static,
 {
-    let app = shiomi::app::Shiomi::from_env(vec![RegisteredTool::new(GetTime)])?;
+    let app = shiomi::app::Shiomi::from_env(shiomi::tool::builtins())?;
     let agent_name = app.name().to_owned();
     let craft = Craft::new(protocol, provider, model, reasoning, app);
     let program = Program::new(craft.binding());

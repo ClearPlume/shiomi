@@ -257,7 +257,7 @@ fn batch_execution_obeys_output_order_and_commit_boundary() {
         const DESCRIPTION: &'static str = "read";
         type Args = serde_json::Value;
         type Output = String;
-        fn invoke(&self, args: Self::Args) -> Result<String, String> {
+        fn invoke(&self, _cwd: &std::path::Path, args: Self::Args) -> Result<String, String> {
             self.0.lock().unwrap().push(args["path"].to_string());
             Ok("done".into())
         }
@@ -347,7 +347,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}
         .into(),
     );
     let mut burn = receive(stream, &Recorder::default()).unwrap();
-    resolve_batch(&Shiomi::default(), &mut burn, &Recorder::default()).unwrap();
+    resolve_batch(&Shiomi::default(), &std::env::temp_dir(), &mut burn, &Recorder::default()).unwrap();
     assert_ne!(burn.results[0].identity, burn.results[1].identity);
     assert!(matches!(burn.results[0].outcome, Outcome::Unresolved));
     assert!(matches!(burn.results[1].outcome, Outcome::IncompleteArguments));

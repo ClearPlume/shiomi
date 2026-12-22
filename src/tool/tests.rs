@@ -19,7 +19,7 @@ impl Tool for Ping {
     type Args = Empty;
     type Output = String;
 
-    fn invoke(&self, _: Empty) -> Result<String, String> {
+    fn invoke(&self, _cwd: &std::path::Path, _: Empty) -> Result<String, String> {
         Ok(format!("你好\n{}", "潮".repeat(100)))
     }
 }
@@ -47,7 +47,7 @@ impl Tool for Read {
     type Args = ReadArgs;
     type Output = Lines;
 
-    fn invoke(&self, args: ReadArgs) -> Result<Lines, String> {
+    fn invoke(&self, _cwd: &std::path::Path, args: ReadArgs) -> Result<Lines, String> {
         self.0.fetch_add(1, Ordering::Relaxed);
         match args.path.as_str() {
             "missing" => Err("未找到\n文件".into()),
@@ -95,7 +95,7 @@ fn string_output_stays_unquoted_and_only_the_summary_is_truncated() {
     let tool = RegisteredTool::new(Ping);
     let call = tool.prepare("{}").unwrap();
     assert_eq!(call.description, "ping");
-    let (outcome, summary) = call.resolve(Verdict::Allow(Grant::Policy));
+    let (outcome, summary) = call.resolve(&std::env::temp_dir(), Verdict::Allow(Grant::Policy));
     assert_eq!(summary.unwrap(), format!("你好 {}…", "潮".repeat(96)));
     assert!(
         matches!(outcome, Outcome::Executed { grant: Grant::Policy, success: true, detail } if detail == format!("你好\n{}", "潮".repeat(100)))
@@ -116,7 +116,7 @@ fn custom_descriptions_leave_the_original_call_and_full_result_intact() {
     let prepared = tool.prepare(&call.arguments).unwrap();
     assert_eq!(prepared.description, "读取 a.txt");
     assert_eq!(count.load(Ordering::Relaxed), 0);
-    let (outcome, summary) = prepared.resolve(Verdict::Allow(Grant::Asked));
+    let (outcome, summary) = prepared.resolve(&std::env::temp_dir(), Verdict::Allow(Grant::Asked));
     assert_eq!(count.load(Ordering::Relaxed), 1);
     assert_eq!(summary.as_deref(), Some("读取了 2 行"));
     let result = ToolResult::new(&call, outcome);
@@ -133,7 +133,7 @@ fn default_descriptions_preserve_field_order_and_use_compact_json() {
     let tool = RegisteredTool::new(Read::default());
     let call = tool.prepare(r#"{"path":"a.txt","limit":1}"#).unwrap();
     assert_eq!(call.description, "read  path: a.txt; limit: 1");
-    let (_, summary) = call.resolve(Verdict::Allow(Grant::Asked));
+    let (_, summary) = call.resolve(&std::env::temp_dir(), Verdict::Allow(Grant::Asked));
     assert_eq!(summary.as_deref(), Some(r#"{"text":"甲","count":1}"#));
 }
 
@@ -155,7 +155,9 @@ fn invalid_denied_and_dropped_calls_never_invoke() {
         );
     }
     let call = tool.prepare(r#"{"path":"a"}"#).unwrap();
-    assert!(matches!(call.resolve(Verdict::Deny(Some("保留".into()))), (Outcome::Denied(Some(note)), None) if note == "保留"));
+    assert!(
+        matches!(call.resolve(&std::env::temp_dir(), Verdict::Deny(Some("保留".into()))), (Outcome::Denied(Some(note)), None) if note == "保留")
+    );
     drop(tool.prepare(r#"{"path":"a"}"#).unwrap());
     assert_eq!(count.load(Ordering::Relaxed), 0);
 }
@@ -164,7 +166,7 @@ fn invalid_denied_and_dropped_calls_never_invoke() {
 fn execution_errors_keep_the_original_message() {
     let tool = RegisteredTool::new(Read::default());
     let call = tool.prepare(r#"{"path":"missing"}"#).unwrap();
-    let (outcome, summary) = call.resolve(Verdict::Allow(Grant::Asked));
+    let (outcome, summary) = call.resolve(&std::env::temp_dir(), Verdict::Allow(Grant::Asked));
     assert_eq!(summary.as_deref(), Some("未找到 文件"));
     assert!(matches!(outcome, Outcome::Executed { success: false, detail, .. } if detail == "未找到\n文件"));
 }

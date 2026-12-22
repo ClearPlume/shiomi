@@ -34,6 +34,10 @@ impl<V: Provider, M: ModelFor<V>> ModelFor<LocalProvider<V>> for LocalModel<M> {
 }
 
 pub(in crate::frontend) fn reply(listener: &TcpListener, data: &str) -> Value {
+    reply_with(listener, |_| data.to_owned())
+}
+
+fn reply_with(listener: &TcpListener, respond: impl FnOnce(&Value) -> String) -> Value {
     let (mut socket, _) = listener.accept().unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut reader = BufReader::new(&socket);
@@ -49,6 +53,8 @@ pub(in crate::frontend) fn reply(listener: &TcpListener, data: &str) -> Value {
     }
     let mut body = vec![0; size.unwrap()];
     reader.read_exact(&mut body).unwrap();
+    let request = serde_json::from_slice(&body).unwrap();
+    let data = respond(&request);
     write!(
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -56,7 +62,7 @@ pub(in crate::frontend) fn reply(listener: &TcpListener, data: &str) -> Value {
         data
     )
     .unwrap();
-    serde_json::from_slice(&body).unwrap()
+    request
 }
 
 fn exchange<P, V, M>(listener: &TcpListener, protocol: P, provider: V, model: M, sse: &'static str) -> Value
@@ -324,7 +330,9 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         };
         assert_eq!(first["messages"][0]["content"], expected.context_after(None).unwrap());
         if policy == "disabled" {
-            assert!(first.get("tools").is_none());
+            let tools = first["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 9);
+            assert!(tools.iter().all(|t| t["name"] != "get_time"));
         } else {
             assert_eq!(first["tools"][0]["name"], "get_time");
             assert_eq!(first["tools"][0]["input_schema"]["type"], "object");
@@ -355,4 +363,137 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
     fs::remove_dir(home.join("system")).unwrap();
     fs::remove_file(config).unwrap();
     fs::remove_dir(home).unwrap();
+}
+
+#[test]
+fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors() {
+    use shiomi::app::{Shiomi, approval::Choice};
+    use std::fs;
+    static FILES: OnceLock<SocketAddr> = OnceLock::new();
+    struct Local;
+    impl Provider for Local {
+        const NAME: &'static str = "files";
+        const KEY_ENV: &'static str = "";
+        fn key(&self) -> Result<String, Error> {
+            Ok("local".into())
+        }
+    }
+    impl Serves<Messages> for Local {
+        type Reasoning = <DS as Serves<Messages>>::Reasoning;
+        fn url(_: &str) -> String {
+            format!("http://{}/", FILES.get().unwrap())
+        }
+    }
+    impl ModelFor<Local> for Local {
+        fn name(&self) -> &'static str {
+            "local"
+        }
+    }
+    fn call(name: &str, args: Value) -> String {
+        [
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"检查"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":name,"id":name,"input":{}}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":args.to_string()}}),
+            json!({"type":"content_block_stop","index":1}),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
+        ]
+        .iter()
+        .map(|e| format!("data: {e}\n\n"))
+        .collect()
+    }
+    const END: &str = "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"完成\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    FILES.set(listener.local_addr().unwrap()).unwrap();
+    let server = thread::spawn(move || {
+        [
+            reply(&listener, &call("get_time", json!({}))),
+            reply_with(&listener, |request| {
+                call(
+                    "write_file",
+                    json!({"path":"test.txt","content":request["messages"][3]["content"][0]["content"]}),
+                )
+            }),
+            reply(&listener, &call("read_file", json!({"path":"test.txt"}))),
+            reply(&listener, &call("delete_file", json!({"path":"test.txt"}))),
+            reply(
+                &listener,
+                &call("move_path", json!({"source":"src","destination":"dst","overwrite":true})),
+            ),
+            reply(&listener, END),
+            reply(&listener, END),
+        ]
+    });
+    let home = std::env::temp_dir().join(format!("shiomi-file-http-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let cwd = home.join("project");
+    fs::create_dir_all(cwd.join("src")).unwrap();
+    fs::create_dir_all(cwd.join("dst/z")).unwrap();
+    fs::write(cwd.join("src/a"), "a").unwrap();
+    fs::write(cwd.join("src/z"), "z").unwrap();
+    fs::write(home.join("test.txt"), "home").unwrap();
+    let app = Shiomi::open("Test".into(), home.clone(), shiomi::tool::builtins()).unwrap();
+    let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app);
+    let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
+    session.set_cwd(&cwd).unwrap();
+    session.interactive = true;
+    session.send("检查时间并验证文件操作".into(), None).unwrap();
+    let file = cwd.join("test.txt");
+    let mut visible = Vec::new();
+    let mut time = String::new();
+    while session.busy() {
+        match session.next_delta(true).unwrap() {
+            Some(Delta::ToolCall { call, .. }) => visible.push(call.name),
+            Some(Delta::Finished(result)) if result.name == "get_time" => {
+                let Outcome::Executed { detail, .. } = result.outcome else { panic!() };
+                time = detail;
+            }
+            _ => {}
+        }
+        if let Some(batch) = session.batch_mut() {
+            let item = &mut batch.items[0];
+            match item.call.name.as_str() {
+                "write_file" | "move_path" => assert!(!file.exists()),
+                "read_file" | "delete_file" => assert_eq!(fs::read_to_string(&file).unwrap(), time),
+                _ => {}
+            }
+            item.choice = Some(Choice::Once);
+            assert!(session.submit());
+        }
+    }
+    assert_eq!(visible, ["get_time", "write_file", "read_file", "delete_file", "move_path"]);
+    assert_eq!(session.program().launches.len(), 1);
+    assert_eq!(session.program().launches[0].trajectory.len(), 6);
+    let burns = &session.program().launches[0].trajectory;
+    let Outcome::Executed { success: false, detail, .. } = &burns[4].results[0].outcome else {
+        panic!()
+    };
+    assert!(detail.contains("已完成") && detail.contains("类型冲突"));
+    assert!(cwd.join("dst/a").is_file() && cwd.join("src/z").is_file());
+    let results = burns[..5]
+        .iter()
+        .map(|b| match &b.results[0].outcome {
+            Outcome::Executed { detail, .. } => detail.clone(),
+            _ => panic!(),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(serde_json::from_str::<Value>(&results[2]).unwrap()["content"], time);
+    session.edit_text(0, 2, 0, "已读".into()).unwrap();
+    session.send("继续".into(), None).unwrap();
+    while session.busy() {
+        session.next_delta(true).unwrap();
+    }
+    let requests = server.join().unwrap();
+    for (i, name) in visible.iter().enumerate() {
+        let messages = requests[i + 1]["messages"].as_array().unwrap();
+        let result = &messages.last().unwrap()["content"][0];
+        assert_eq!(result["tool_use_id"], *name);
+        assert_eq!(result["content"], results[i]);
+        assert_eq!(result["is_error"], i == 4);
+    }
+    let edited = requests[6]["messages"].to_string();
+    assert!(edited.contains("已读") && edited.contains("read_file") && !edited.contains("delete_file") && !edited.contains("move_path"));
+    assert_eq!(session.program().launches[0].trajectory.len(), 3);
+    assert!(!file.exists());
+    assert_eq!(fs::read_to_string(home.join("test.txt")).unwrap(), "home");
+    fs::remove_dir_all(home).unwrap();
 }

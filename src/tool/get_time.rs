@@ -15,7 +15,7 @@ impl Tool for GetTime {
     type Args = Args;
     type Output = String;
 
-    fn invoke(&self, _: Args) -> Result<String, String> {
+    fn invoke(&self, _cwd: &std::path::Path, _: Args) -> Result<String, String> {
         Ok(Local::now().to_rfc3339_opts(SecondsFormat::Secs, false))
     }
 }
