@@ -217,7 +217,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         ChatCompletions,
         DS,
         DeepSeek::Flash,
-        r#"data: {"model":"served","choices":[{"delta":{"reasoning_content":"思","content":""}}]}
+        r#"data: {"model":"served","choices":[{"delta":{"reasoning":"思","content":""}}]}
 
 data: {"choices":[{"delta":{"reasoning":"考","content":"答"}}]}
 
@@ -496,4 +496,142 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     assert!(!file.exists());
     assert_eq!(fs::read_to_string(home.join("test.txt")).unwrap(), "home");
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn parallel_calls_round_trip_after_edit() {
+    use shiomi::app::{Shiomi, approval::Choice};
+    static ADDRESS: OnceLock<SocketAddr> = OnceLock::new();
+    struct Local;
+    impl Provider for Local {
+        const NAME: &'static str = "calls";
+        const KEY_ENV: &'static str = "";
+        fn key(&self) -> Result<String, Error> {
+            Ok("local".into())
+        }
+    }
+    impl<P: Protocol> Serves<P> for Local {
+        type Reasoning = shiomi::protocol::ReasoningPlaceholder;
+        fn url(_: &str) -> String {
+            format!("http://{}/", ADDRESS.get().unwrap())
+        }
+    }
+    impl ModelFor<Local> for Local {
+        fn name(&self) -> &'static str {
+            "local"
+        }
+    }
+
+    fn run<P: Protocol + Send + Sync + 'static>(listener: &TcpListener, protocol: P, calls: &'static str, end: &'static str) -> [Value; 3] {
+        let server = listener.try_clone().unwrap();
+        let worker = thread::spawn(move || [reply(&server, calls), reply(&server, end), reply(&server, end)]);
+        let home = std::env::temp_dir().join(format!("shiomi-{}-calls-{}", P::NAME, std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let app = Shiomi::open("Test".into(), home.clone(), shiomi::tool::builtins()).unwrap();
+        let specs = app.specs();
+        let craft = Craft::new(protocol, Local, Local, Reasoning::Low, app);
+        let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
+        session.interactive = true;
+        session.send("两次".into(), None).unwrap();
+        let mut visible = Vec::new();
+        let mut args = std::collections::BTreeMap::<usize, String>::new();
+        while session.busy() {
+            match session.next_delta(true).unwrap() {
+                Some(Delta::ToolCall { index, call }) => visible.push((index, call.identity)),
+                Some(Delta::Arguments { index, fragment }) => args.entry(index).or_default().push_str(&fragment),
+                _ => {}
+            }
+            if let Some(batch) = session.batch_mut() {
+                assert_eq!(batch.items.len(), 2);
+                batch.items[0].choice = Some(Choice::Once);
+                batch.items[1].choice = Some(Choice::Deny(Some("一次就够".into())));
+                assert!(session.submit());
+            }
+        }
+        let launch = &session.program().launches[0];
+        if let Some((Landing::Failed(e), _)) = &launch.landing {
+            panic!("{e}");
+        }
+        assert_eq!(launch.trajectory.len(), 2);
+        let burn = &launch.trajectory[0];
+        assert_eq!(visible.len(), 2);
+        assert_ne!(visible[0].1, visible[1].1);
+        for ((index, identity), result) in visible.iter().zip(&burn.results) {
+            assert_eq!(args[index], "{}");
+            assert_eq!(identity, &result.identity);
+            let Content::ToolCall(call) = &burn.output[*index].content else {
+                panic!()
+            };
+            assert_eq!(call.arguments, "{}");
+            assert_eq!(call.identity, *identity);
+        }
+        assert!(matches!(burn.results[0].outcome, Outcome::Executed { success: true, .. }));
+        assert!(matches!(burn.results[1].outcome, Outcome::Denied(_)));
+        let history = json!(P::request("local", json!({}), "", &specs, [launch]));
+        if let Some(messages) = history["messages"].as_array() {
+            assert_eq!(messages.last().unwrap()["reasoning_content"], "总结");
+            let no_tools = json!(P::request("local", json!({}), "", &[], [launch]));
+            assert!(no_tools.get("tools").is_none());
+            assert!(!no_tools.to_string().contains("reasoning_content"));
+        }
+        let text = burn.output.iter().position(|e| matches!(e.content, Content::Text(_))).unwrap();
+        session.edit_text(0, 0, text, "修订".into()).unwrap();
+        session.send("继续".into(), None).unwrap();
+        while session.busy() {
+            session.next_delta(true).unwrap();
+        }
+        std::fs::remove_dir_all(home).unwrap();
+        let requests = worker.join().unwrap();
+        assert!(!requests[2].to_string().contains("完成"));
+        requests
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    ADDRESS.set(listener.local_addr().unwrap()).unwrap();
+    let [first, next, edited] = run(
+        &listener,
+        ChatCompletions,
+        r#"data: {"choices":[{"delta":{"reasoning_content":"想","content":"查","tool_calls":[{"index":0,"id":"a","function":{"name":"get_time","arguments":"{"}},{"index":1,"function":{"name":"get_time","arguments":"{}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+"#,
+        r#"data: {"choices":[{"delta":{"reasoning_content":"总结","content":"完成"},"finish_reason":"stop"}]}
+
+"#,
+    );
+    assert_eq!(first["tools"][0]["function"]["name"], "get_time");
+    assert_eq!(first["tools"][0]["function"]["parameters"]["type"], "object");
+    let m = &next["messages"];
+    assert_eq!(m[3]["reasoning_content"], "想");
+    assert_eq!(m[3]["tool_calls"][0]["function"]["arguments"], "{}");
+    assert_eq!(m[4]["tool_call_id"], "a");
+    assert_eq!(m[4]["role"], "tool");
+    assert!(m[5]["tool_call_id"].is_string());
+    assert_eq!(m[5]["tool_call_id"], m[3]["tool_calls"][1]["id"]);
+    assert!(m[5]["content"].as_str().unwrap().contains("一次就够"));
+    assert_eq!(edited["messages"][3]["content"], "修订");
+    assert_eq!(edited["messages"][5], m[5]);
+    let [first, next, edited] = run(
+        &listener,
+        GenerateContent,
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"查","thoughtSignature":"t"},{"functionCall":{"id":"a","name":"get_time","args":{}},"thoughtSignature":"s"},{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}
+
+"#,
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"完成"}]},"finishReason":"STOP"}]}
+
+"#,
+    );
+    let declaration = &first["tools"][0]["functionDeclarations"][0];
+    assert_eq!(declaration["name"], "get_time");
+    assert_eq!(declaration["parametersJsonSchema"]["type"], "object");
+    let parts = &edited["contents"][2]["parts"];
+    assert_eq!(parts[0], json!({"text":"修订","thoughtSignature":"t"}));
+    assert_eq!(parts[1]["thoughtSignature"], "s");
+    assert_eq!(parts[2], json!({"functionCall":{"name":"get_time","args":{}}}));
+    let results = &next["contents"][3]["parts"];
+    assert_eq!(results[0]["functionResponse"]["id"], "a");
+    assert!(results[0]["functionResponse"]["response"]["output"].is_string());
+    assert!(results[1]["functionResponse"].get("id").is_none());
+    assert!(results[1]["functionResponse"]["response"]["error"].as_str().unwrap().contains("一次就够"));
+    assert_eq!(edited["contents"][3], next["contents"][3]);
 }

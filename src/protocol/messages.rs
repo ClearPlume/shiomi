@@ -3,7 +3,6 @@ use crate::program::content::Content;
 use crate::program::launch::Launch;
 use crate::protocol::{Chunk, Extracted, PieceKind, Protocol, StopReason, TextCursor, json};
 use crate::request::Reasoning;
-use crate::tool::Outcome;
 use crate::tool::ToolSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -51,14 +50,7 @@ fn history<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> Vec<Value> {
                         let malformed = input.is_none();
                         blocks.push(json!({"type":"tool_use","id":id,"name":call.name,"input":input.unwrap_or_else(||json!({}))}));
                         if let Some(result) = burn.results.iter().find(|r| r.identity == call.identity) {
-                            let (error, mut content) = match &result.outcome {
-                                Outcome::Executed { success, detail, .. } => (!*success, detail.clone()),
-                                Outcome::Denied(note) => (true, format!("Denied by user: {}", note.as_deref().unwrap_or_default())),
-                                Outcome::Aborted => (true, "Aborted before execution".into()),
-                                Outcome::Unresolved => (true, "Tool unavailable".into()),
-                                Outcome::InvalidArguments(reason) => (true, format!("Invalid arguments: {reason}")),
-                                Outcome::IncompleteArguments => (true, "Truncated arguments; tool was not executed".into()),
-                            };
+                            let (error, mut content) = super::feedback(&result.outcome);
                             if malformed {
                                 content.push_str(&format!("\nOriginal arguments: {}", call.arguments));
                             }

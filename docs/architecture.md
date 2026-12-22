@@ -2,16 +2,16 @@
 
 Shiomi 是用 Rust 编写的支持多服务商流式对话的个人 AI Agent 运行时，采用同步 I/O。它要支持一种具体的交互：模型可以调用工具、读到结果后继续回答；用户也可以回到过去，修改自己的输入或模型的正文。为此，系统必须同时回答两个问题：这次请求怎样适配服务商，以及这次响应在会话里处于什么位置。
 
-## 当前的纯文本对话
+## 当前的对话流程
 
 OneShot 和 TUI 通过同一个 Session 发起请求。一次输入走完以下路径。
 
 1. Session 让工作线程通过 Fly 调用 Craft。Craft 将 Program 中的历史和本轮新建的 Launch 一起交给协议层，本轮输入只出现一次。
-2. 协议把系统提示、用户输入和模型正文编码成请求。Craft 发送 HTTP 请求，StreamBody 读取 SSE，Response 一边保存 Piece，一边产生供前端显示的 Delta。
+2. 协议把系统提示、工具声明、用户输入、模型输出和工具结果编码成请求。Craft 发送 HTTP 请求，StreamBody 读取 SSE，Response 一边保存 Piece，一边产生供前端显示的 Delta。
 3. Craft 通过 Pilot 报告增量，Relay 把增量送回前端。收到终止原因后，Response 组装 Burn，Craft 处理工具并将 Burn 追加到 Launch，按需继续请求，结束时记录 Landing。
 4. Session 收到 Landed 后才把 Launch 追加到 Program。TUI 从已提交的历史重建显示行。中途断流时，尚未组装完成的文字会随预览一起消失，详见[结束状态与续聊](design.md#结束状态与续聊)。
 
-当前 Messages 可以在同一轮内处理工具调用并继续请求，最多完成 20 次响应。Chat Completions 和 Generate Content 只支持纯文本对话。
+Messages、Chat Completions 和 Generate Content 都可以在同一轮内处理工具调用并继续请求，最多完成 20 次响应。Responses 和 Google Interactions 仅有端点声明，尚未实现 Protocol。将来接入时，编辑截断后的首个请求必须能从本地保留的历史重建，不能通过远端续接标识引用已删除的内容。
 
 ## 全局资源与会话
 

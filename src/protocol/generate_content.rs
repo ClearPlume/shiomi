@@ -3,9 +3,10 @@ mod response;
 
 use crate::error::Error;
 use crate::program::launch::Launch;
-use crate::protocol::{ChatMessage, Chunk, Extracted, PieceKind, Protocol, StopReason, TextCursor, json, messages};
+use crate::protocol::{Chunk, Extracted, Piece, PieceKind, Protocol, StopReason, TextCursor, json};
 use crate::tool::ToolSpec;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 pub struct GenerateContent;
 
@@ -18,17 +19,31 @@ impl Protocol for GenerateContent {
         _model: &str,
         reasoning: R,
         briefing: &str,
-        _tools: &[ToolSpec],
+        tools: &[ToolSpec],
         launches: impl IntoIterator<Item = &'a Launch>,
     ) -> Self::Request<R> {
         Self::Request {
-            system_instruction: ChatMessage {
-                role: crate::role::Role::System,
-                content: briefing.into(),
-            }
-            .into(),
+            system_instruction: request::Content {
+                role: None,
+                parts: vec![json!({"text":briefing})],
+            },
+            tools: if tools.is_empty() {
+                vec![]
+            } else {
+                let declarations: Vec<_> = tools
+                    .iter()
+                    .map(|tool| {
+                        let mut schema = tool.parameters.clone();
+                        if let Some(object) = schema.as_object_mut() {
+                            object.remove("$schema");
+                        }
+                        json!({"name":tool.name,"description":tool.description,"parametersJsonSchema":schema})
+                    })
+                    .collect();
+                vec![json!({"functionDeclarations":declarations})]
+            },
             generation_config: request::GenerationConfig { reasoning },
-            contents: messages(launches).map(request::Content::from).collect(),
+            contents: request::history(launches),
         }
     }
 
@@ -47,19 +62,55 @@ impl Protocol for GenerateContent {
             }
             Some(other) => return Err(Error::Protocol(format!("unsupported finish reason: {other}"))),
         };
-        let pieces = candidate
-            .content
-            .parts
-            .into_iter()
-            .map(|part| {
-                let kind = if part.thought.unwrap_or(false) {
-                    PieceKind::Reasoning(part.text)
-                } else {
-                    PieceKind::Text(part.text)
+        let mut pieces = vec![];
+        for part in candidate.content.parts {
+            // A signed part must remain separate even between two text fragments.
+            if part.thought_signature.is_some() {
+                cursor.separate();
+            }
+            let index = if let Some(call) = part.function_call {
+                if call.partial_args.is_some() || call.will_continue == Some(true) {
+                    return Err(Error::Protocol("unexpected partial function arguments".into()));
+                }
+                cursor.separate();
+                let start = cursor.piece(
+                    None,
+                    PieceKind::ToolCallStart {
+                        id: call.id.filter(|s| !s.is_empty()),
+                        name: call.name,
+                    },
+                );
+                let index = start.index;
+                pieces.push(start);
+                pieces.push(Piece {
+                    index,
+                    kind: PieceKind::ToolCallDelta(serde_json::Value::Object(call.args).to_string()),
+                });
+                index
+            } else {
+                let text = match part.text {
+                    Some(text) => text,
+                    None if part.thought_signature.is_some() => String::new(),
+                    None => return Err(Error::Protocol("unsupported Generate Content part".into())),
                 };
-                cursor.piece(None, kind)
-            })
-            .collect();
+                let kind = if part.thought.unwrap_or(false) {
+                    PieceKind::Reasoning(text)
+                } else {
+                    PieceKind::Text(text)
+                };
+                let piece = cursor.piece(None, kind);
+                let index = piece.index;
+                pieces.push(piece);
+                index
+            };
+            if let Some(signature) = part.thought_signature {
+                pieces.push(Piece {
+                    index,
+                    kind: PieceKind::Echo(signature.into()),
+                });
+                cursor.separate();
+            }
+        }
         Ok(Chunk {
             model: chunk.model_version,
             pieces,
@@ -77,6 +128,13 @@ pub enum Role {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn partial_calls_cannot_be_executed_as_empty_calls() {
+        use super::*;
+        let line = r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"get_time","partialArgs":[],"willContinue":true}}]},"finishReason":"STOP"}]}"#;
+        assert!(GenerateContent::extract(&mut TextCursor::default(), line).is_err());
+    }
+
     mod chunk {
         use crate::protocol::Protocol;
         use crate::protocol::generate_content::GenerateContent;

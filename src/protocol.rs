@@ -1,9 +1,8 @@
 use crate::error::Error;
-use crate::program::content::Content;
 use crate::program::launch::Launch;
 use crate::provider::Provider;
 use crate::request::Reasoning;
-use crate::role::Role;
+use crate::tool::Outcome;
 use crate::tool::ToolSpec;
 use serde::Serialize;
 use serde_json::Value;
@@ -104,11 +103,15 @@ impl From<Reasoning> for ReasoningPlaceholder {
     }
 }
 
-// The legacy text protocols send the answer, not the local reasoning summary.
-#[derive(Serialize)]
-struct ChatMessage {
-    role: Role,
-    content: String,
+fn feedback(outcome: &Outcome) -> (bool, String) {
+    match outcome {
+        Outcome::Executed { success, detail, .. } => (!*success, detail.clone()),
+        Outcome::Denied(note) => (true, format!("Denied by user: {}", note.as_deref().unwrap_or_default())),
+        Outcome::Aborted => (true, "Aborted before execution".into()),
+        Outcome::Unresolved => (true, "Tool unavailable".into()),
+        Outcome::InvalidArguments(reason) => (true, format!("Invalid arguments: {reason}")),
+        Outcome::IncompleteArguments => (true, "Truncated arguments; tool was not executed".into()),
+    }
 }
 
 fn with_context<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator<Item = (&'a Launch, Option<String>)> {
@@ -120,34 +123,6 @@ fn with_context<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iter
     })
 }
 
-fn messages<'a>(launches: impl IntoIterator<Item = &'a Launch>) -> impl Iterator<Item = ChatMessage> {
-    with_context(launches).flat_map(|(launch, context)| {
-        let user = ChatMessage {
-            role: Role::User,
-            content: launch.directive.clone(),
-        };
-        let answers = launch.trajectory.iter().filter_map(|burn| {
-            let content: String = burn
-                .output
-                .iter()
-                .filter_map(|element| match &element.content {
-                    Content::Text(text) => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
-            (!content.is_empty()).then_some(ChatMessage {
-                role: Role::Assistant,
-                content,
-            })
-        });
-        context
-            .into_iter()
-            .map(|content| ChatMessage { role: Role::User, content })
-            .chain(std::iter::once(user))
-            .chain(answers)
-    })
-}
-
 // Without a wire index, consecutive fragments of the same kind form one element.
 #[derive(Default)]
 pub struct TextCursor {
@@ -156,6 +131,12 @@ pub struct TextCursor {
 }
 
 impl TextCursor {
+    fn separate(&mut self) {
+        if self.current.take().is_some() {
+            self.index += 1;
+        }
+    }
+
     fn piece(&mut self, index: Option<usize>, kind: PieceKind) -> Piece {
         let next = std::mem::discriminant(&kind);
         if let Some(index) = index {

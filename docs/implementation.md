@@ -130,7 +130,13 @@ CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文�
 - `A/demo` 含 `a.txt` 和内容为 new 的 `same.txt`，`B/demo` 含 `b.txt` 和内容为 old 的 `same.txt`。将前者合并到后者，开启覆盖，复制时另开递归。目标应同时保留 a、b 两个文件，`same.txt` 内容为 new。复制后源目录不变，移动后源目录消失。嵌套同名子目录也按此检查。
 - 文件和目录同名时，即使开启覆盖也不能互相替换。模拟成功处理一项后下一项失败，核对磁盘、历史结果和下一次请求，确认已完成的操作没有回滚，错误中能看到已完成项、失败路径和原因。
 
-[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。TUI 在流式预览中为思考块保留位置，后续元素出现或本轮落定时，仍为空的思考显示为“│ 思考（无可见内容）”。每轮只显示一次实例名和回应时间，见[一次发言与一次回应](design.md#一次发言与一次回应)。OneShot 跳过空思考增量。Chat Completions 和 Generate Content 的工具协议后续再接。
+[Messages](../src/protocol/messages.rs) 已支持工具声明、参数碎片、签名和结果回传。无参数调用在块正常关闭且没有非空参数片段时才采用起始占位对象。原始参数无法编码成对象时，报文用空对象占位，把原文和原因放进错误结果。历史保留原文。协议缺少 id 时用本地 identity 配对回传。DeepSeek 可能只发送思考块起始事件和签名，需保留空思考元素来承载签名。TUI 在流式预览中为思考块保留位置，后续元素出现或本轮落定时，仍为空的思考显示为“│ 思考（无可见内容）”。每轮只显示一次实例名和回应时间，见[一次发言与一次回应](design.md#一次发言与一次回应)。OneShot 跳过空思考增量。
+
+[Chat Completions](../src/protocol/chat_completions.rs) 按首次出现顺序给调用分配本地位置，按 tool_calls[].index 接收交错的参数片段。assistant 的 tool_calls 后每个结果独占一条 tool 消息，缺少 id 时用本地 identity。启用工具时，按 [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) 回传各轮的 reasoning_content，含未调用工具的回答。Echo 记录字段来源，普通 reasoning 仅展示。
+
+[Generate Content](../src/protocol/generate_content.rs) 声明 functionDeclarations，按顺序读取完整 functionCall，保留各 part 的 thoughtSignature。结果合并为一条 user 消息，functionResponse 按调用顺序排列，有 id 才回传。未开启参数分片模式，遇到 partialArgs 或 willContinue 为真时停止解析，避免用不完整参数执行。
+
+本地 HTTP 测试 parallel_calls_round_trip_after_edit 检查两次 get_time 分别获准、拒绝，核对预览、历史和回传，再编辑正文并续聊。两个协议均待真实服务商验证。
 
 [本地 HTTP 测试](../src/frontend/tests/http.rs) 在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
 
@@ -169,15 +175,15 @@ cargo run --locked -- tui --cwd $project.FullName
 
 实际使用中观察到过 Google 返回 HTTP 402，错误内容为预付额度耗尽。该次请求只验证了失败路径。后续 DeepSeek OneShot 验证见本页开头。
 
-## 纯文本协议如何读写历史
+## 协议如何读写历史
 
-每个 Launch 只产生一次用户输入。Chat Completions 和 Generate Content 按 Burn 拼接正文。Messages 额外保留带签名或伴随工具调用的思考块，并把同一 Burn 的全部工具结果合并为紧跟在调用之后的一条 user 消息。
+每个 Launch 只产生一次用户输入。Chat Completions 按 Burn 拼接正文，Generate Content 保留各个带签名的 part 和每个调用的边界。Messages 额外保留带签名或伴随工具调用的思考块，并把同一 Burn 的全部工具结果合并为紧跟在调用之后的一条 user 消息。
 
 | 协议 | 系统提示 | 响应元素的边界 |
 | --- | --- | --- |
 | Messages | 顶层 system | 使用 content_block_delta 的 index，缺失时按相邻片段类型归组 |
 | Chat Completions | messages 首条 system 消息 | 连续思考或连续正文各自归组 |
-| Generate Content | systemInstruction | 按 parts 顺序处理，连续思考或连续正文各自归组 |
+| Generate Content | systemInstruction | 按 parts 顺序处理，签名和调用各自独立，其他连续同类文字归组 |
 
 同一帧带有最后一段文字和终止原因时，协议通过 `Extracted::Final` 将两者一起交给 StreamBody。前端能收到最后一段，Response 也能在组装 Burn 时保留它。没有终止原因就断流仍然算失败。
 
@@ -240,7 +246,7 @@ finish 时按 index 归组，组内按到达顺序拼接，按元素顺序输出
 
 把「待读取」改成「已查到」，或把「我查下配置」改成「我查下日志」，都保留 A、B、签名 a、b、c、调用和结果 8080。
 
-即使思考「我想看 A」紧挨着正文「看 A」，把正文改成「看 B」后，Program 和下一次 Fly 读到的历史仍保留原来的思考和签名。Messages 回传带签名的思考和修订后的正文，另外两种纯文本协议只回传修订后的正文。
+即使思考「我想看 A」紧挨着正文「看 A」，把正文改成「看 B」后，Program 和下一次 Fly 读到的历史仍保留原来的思考和签名。Messages 和 Generate Content 回传带签名的思考和修订后的正文。Chat Completions 根据工具启用情况和原始思考字段决定是否回传思考。
 
 ## 工作笔记：认得类型，却想不起下一行怎么写
 
