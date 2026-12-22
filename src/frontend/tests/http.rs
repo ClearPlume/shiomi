@@ -321,6 +321,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
         child.stdin.take().unwrap().write_all(b"time?").unwrap();
         let output = child.wait_with_output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("可输入多行"), "{stderr}");
         assert_eq!(output.status.code(), Some(if policy == "ask" { 1 } else { 0 }), "{stderr}");
         if policy == "ask" {
             assert!(stderr.contains("无法审批 get_time"), "{stderr}");

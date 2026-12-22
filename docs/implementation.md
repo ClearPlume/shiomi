@@ -205,7 +205,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 设置 `AGENT_NAME`，按[凭据规则](design.md#服务商凭据)在实例设置中填写密钥或环境变量引用。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
 
-OneShot 在终端的 stderr 上原地更新模型目录完成数。全部返回后，目录标题标记为 `✓`，有异常时为 `!`，下方按完成顺序列出各家结果。最后输出 `✓ Preflight 完成` 再读取 stdin。重定向 stderr 时省略原地刷新。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
+OneShot 在终端的 stderr 上原地更新模型目录完成数。全部返回后，目录标题标记为 `✓`，有异常时为 `!`，下方按完成顺序列出各家结果。最后输出 `✓ Preflight 完成` 再读取 stdin。重定向 stderr 时省略原地刷新。终端输入支持多行，Enter 换行。在空行按 Ctrl+Z 再按 Enter（Windows）或按 Ctrl+D（Unix）发送。操作提示只在 stdin 为终端时写到 stderr，管道和文件输入仍读到 EOF。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
 
 #### 实施顺序
 

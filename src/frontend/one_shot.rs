@@ -2,7 +2,7 @@ use super::session::{Fly, Session};
 use shiomi::error::Error;
 use shiomi::flight::response::Delta;
 use shiomi::program::launch::Landing;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 
 pub struct OneShot<F> {
     session: Session<F>,
@@ -14,7 +14,12 @@ impl<F: Fly> OneShot<F> {
     }
 
     pub fn run(mut self) -> Result<(), Error> {
-        self.respond(io::read_to_string(io::stdin())?, io::stdout().lock())
+        let stdin = io::stdin();
+        if stdin.is_terminal() {
+            let send = if cfg!(windows) { "Ctrl+Z，再按 Enter" } else { "Ctrl+D" };
+            eprintln!("可输入多行。Enter 换行，在空行按 {send} 发送。");
+        }
+        self.respond(io::read_to_string(stdin)?, io::stdout().lock())
     }
 
     pub(super) fn respond(&mut self, question: String, mut out: impl Write) -> Result<(), Error> {
