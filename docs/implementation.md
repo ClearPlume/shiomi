@@ -134,7 +134,9 @@ CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文�
 
 [本地 HTTP 测试](../src/frontend/tests/http.rs) 在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
 
-作者已在 TUI 用 DeepSeek Flash 实测 `get_time`、`write_file`、`read_file`、`delete_file`，逐步核对目录和文件变化，并验证工具记录的展开与收起。配置好实例和服务商后，在仓库中运行以下 PowerShell 命令，用独立的空目录试跑上述问题。默认 Ask，可在审批时按 Space 检查完整参数。工作目录只决定相对路径的基准，绝对路径仍可访问其他位置。
+作者已在 TUI 用 DeepSeek Flash 实测 `get_time`、`write_file`、`read_file`、`delete_file`，逐步核对目录和文件变化，并验证工具记录的展开与收起。将策略调为 Allow 后，作者再次用 Messages 跑通这四个调用。文件工具使用相对路径 `test.txt`，模型读回的时间与写入值一致，随后删除文件。
+
+配置好实例和服务商后，在仓库中运行以下 PowerShell 命令，用独立的空目录试跑上述问题。默认 Ask，可在审批时按 Space 检查完整参数。工作目录只决定相对路径的基准，绝对路径仍可访问其他位置。
 
 ```powershell
 $project = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
@@ -142,6 +144,8 @@ cargo run --locked -- tui --cwd $project.FullName
 ```
 
 ### 工具阶段之后
+
+- **思考折叠**。待设计 TUI 中思考内容的折叠与展开逻辑。具体交互和默认状态待讨论，保留[空思考的显示约定](design.md#一次发言与一次回应)。
 
 以下事项待讨论，尚未实现。
 
