@@ -70,12 +70,26 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default)]
+    agent: AgentSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     providers: BTreeMap<crate::provider::ProviderId, ProviderSettings>,
     #[serde(default)]
     system: SystemSettings,
     #[serde(default, deserialize_with = "read_tools")]
     tools: BTreeMap<String, ToolSettings>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct AgentSettings {
+    name: String,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self { name: "Shiomi".into() }
+    }
 }
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,20 +129,12 @@ impl Shiomi {
     }
 
     fn configured(tools: Vec<RegisteredTool>) -> Result<Self, Error> {
-        let name = std::env::var("AGENT_NAME").map_err(|_| ConfigError::NotSet("AGENT_NAME"))?;
         let home = match std::env::var_os("AGENT_HOME") {
             Some(path) if path.is_empty() => return Err(ConfigError::NotSet("AGENT_HOME").into()),
             Some(path) => PathBuf::from(path),
-            None => Self::default_home(&name)?,
+            None => std::env::home_dir().ok_or(ConfigError::NotSet("AGENT_HOME"))?.join(".shiomi"),
         };
-        Self::open(name, home, tools)
-    }
-
-    fn default_home(name: &str) -> Result<PathBuf, Error> {
-        if Path::new(name).file_name() != Some(name.as_ref()) || name.trim().is_empty() {
-            return Err(Error::Session("AGENT_NAME 必须是单个目录名".into()));
-        }
-        Ok(std::env::home_dir().ok_or(ConfigError::NotSet("AGENT_HOME"))?.join(".shiomi").join(name))
+        Self::open(home, tools)
     }
 
     pub fn name(&self) -> &str {
@@ -139,7 +145,7 @@ impl Shiomi {
         self.0.home.as_deref()
     }
 
-    pub fn open(name: String, home: PathBuf, tools: Vec<RegisteredTool>) -> Result<Self, Error> {
+    pub fn open(home: PathBuf, tools: Vec<RegisteredTool>) -> Result<Self, Error> {
         let home = std::path::absolute(home)?;
         let path = home.join("settings.toml");
         let settings = match fs::read_to_string(&path) {
@@ -153,13 +159,17 @@ impl Shiomi {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(e.into()),
         };
+        let name = settings.agent.name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(Error::Session(format!("{} 的 agent.name 必须是非空的单行名称", path.display())));
+        }
         for (i, tool) in tools.iter().enumerate() {
             if tools[..i].iter().any(|other| other.spec.name == tool.spec.name) {
                 return Err(Error::Session(format!("工具重名: {}", tool.spec.name)));
             }
         }
         Ok(Self(Arc::new(Resources {
-            name,
+            name: name.to_owned(),
             home: Some(home),
             settings: Mutex::new(settings),
             tools,
@@ -256,21 +266,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_home_is_per_agent() {
-        assert_eq!(
-            Shiomi::default_home("Sakura").unwrap(),
-            std::env::home_dir().unwrap().join(".shiomi").join("Sakura")
-        );
-        for name in ["", "..", "../other", "one/two"] {
-            assert!(Shiomi::default_home(name).is_err());
+    fn instance_name_comes_from_settings_and_survives_saves() {
+        let home = std::env::temp_dir().join(format!("shiomi-name-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let open = || Shiomi::open(home.clone(), vec![]);
+        assert_eq!(open().unwrap().name(), "Shiomi");
+        let path = home.join("settings.toml");
+        for name in ["", "  ", "two\\nlines"] {
+            fs::write(&path, format!("[agent]\nname = \"{name}\"")).unwrap();
+            assert!(open().err().unwrap().to_string().contains("agent.name"));
         }
+        fs::write(&path, "[agent]\nname = '潮見 / Sakura'").unwrap();
+        let app = open().unwrap();
+        assert_eq!(app.name(), "潮見 / Sakura");
+        app.set_system_files(vec!["extra.md".into()]).unwrap();
+        app.set_settings("ping", ToolSettings::default()).unwrap();
+        assert_eq!(open().unwrap().name(), app.name());
+        assert_eq!(app.home(), Some(home.as_path()));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn policies_are_shared_persistent_and_locked_during_flight() {
         let home = std::env::temp_dir().join(format!("shiomi-policy-{}", std::process::id()));
         let path = home.join("settings.toml");
-        let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+        let app = Shiomi::open(home.clone(), vec![]).unwrap();
         let other = app.clone();
         let mut settings = app.settings("ping");
         assert!(settings.enabled);
@@ -283,7 +303,7 @@ mod tests {
         assert!(app.set_settings("ping", settings).is_err());
         drop(active);
         app.set_settings("ping", settings).unwrap();
-        assert_eq!(Shiomi::open("Test".into(), home.clone(), vec![]).unwrap().settings("ping"), settings);
+        assert_eq!(Shiomi::open(home.clone(), vec![]).unwrap().settings("ping"), settings);
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(app.set_settings("ping", ToolSettings::default()).is_err());
@@ -301,7 +321,7 @@ fn provider_settings_survive_edits_and_authentication_uses_the_resolved_key() {
     fs::create_dir(&home).unwrap();
     let path = home.join("settings.toml");
     fs::write(&path, "[providers.deepseek]\napi_key = 'literal'\n[providers.google]\napi_key = '$OS'\n").unwrap();
-    let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+    let app = Shiomi::open(home.clone(), vec![]).unwrap();
     let ds = app.provider(DS);
     let headers = <DS as Serves<Messages>>::headers(&ds.clone()).unwrap();
     assert_eq!(headers[0].1, "Bearer literal");
@@ -329,12 +349,6 @@ fn provider_settings_survive_edits_and_authentication_uses_the_resolved_key() {
         Some("literal")
     );
     fs::write(&path, "[providers.google]\napi_key = 'hidden").unwrap();
-    assert!(
-        !Shiomi::open("Test".into(), home.clone(), vec![])
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("hidden")
-    );
+    assert!(!Shiomi::open(home.clone(), vec![]).err().unwrap().to_string().contains("hidden"));
     fs::remove_dir_all(home).unwrap();
 }

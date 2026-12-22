@@ -280,7 +280,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     let home = std::env::temp_dir().join(format!("shiomi-tui-{}", std::process::id()));
     fs::create_dir(&home).unwrap();
     let path = home.join("settings.toml");
-    let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
+    let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
     let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap(), "test".into());
     press(&mut tui, "/tools".chars().map(Char));
@@ -448,10 +448,10 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     fs::create_dir(&home).unwrap();
     let dir = home.join("system");
     let settings = home.join("settings.toml");
-    let app = Shiomi::open("Test".into(), home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
+    let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Craft::new(Messages, DS::default(), DeepSeek::Flash, Reasoning::Low, app.clone());
     let initial = shiomi::program::Program::new(craft.binding());
-    assert_eq!(app.briefing().unwrap().trim(), "You are Test.");
+    assert_eq!(app.briefing().unwrap().trim(), "You are Shiomi.");
     let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap(), "Test".into());
     fs::write(dir.join("A.md"), "alpha").unwrap();
     fs::write(dir.join("B.md"), "beta").unwrap();
@@ -489,7 +489,7 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     assert_eq!(tui.textarea.lines(), ["草"]);
     assert!(tui.session.program().launches.is_empty());
     assert!(app.briefing().unwrap().ends_with("alpha"));
-    let reopened = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+    let reopened = Shiomi::open(home.clone(), vec![]).unwrap();
     assert_eq!(reopened.settings("get_time").policy, Policy::Allow);
     assert_eq!(reopened.system_files(), ["A.md"]);
     assert!(reopened.briefing().unwrap().ends_with("alpha"));

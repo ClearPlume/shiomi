@@ -52,7 +52,9 @@ mod tests {
         let home = std::env::temp_dir().join(format!("shiomi-entry-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let entry = home.join("system/AGENTS.md");
-        let app = Shiomi::open("Sakura".into(), home.clone(), vec![]).unwrap();
+        let settings = home.join("settings.toml");
+        fs::write(&settings, "[agent]\nname = 'Sakura'").unwrap();
+        let app = Shiomi::open(home.clone(), vec![]).unwrap();
         let first = app.briefing().unwrap();
         assert_eq!(first.trim(), "You are Sakura.");
         assert_eq!(read(&entry).unwrap(), format!("{COMMENT}\n\nYou are Sakura.\n"));
@@ -63,7 +65,9 @@ mod tests {
         assert_eq!(app.briefing().unwrap(), format!("\n{custom}"));
         assert_eq!(read(&entry).unwrap(), text);
         fs::write(&entry, "").unwrap();
-        let reopened = Shiomi::open("Other".into(), home.clone(), vec![]).unwrap();
+        fs::write(&settings, "[agent]\nname = 'Other'").unwrap();
+        let reopened = Shiomi::open(home.clone(), vec![]).unwrap();
+        assert_eq!(reopened.name(), "Other");
         assert_eq!(reopened.briefing().unwrap(), "");
         assert_eq!(read(&entry).unwrap(), "");
         assert_eq!(first.trim(), "You are Sakura.");
@@ -80,7 +84,7 @@ mod tests {
         fs::write(dir.join(ENTRY), "entry").unwrap();
         fs::write(dir.join("Z.md"), COMMENT).unwrap();
         fs::write(dir.join("unused.md"), "unused").unwrap();
-        let app = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+        let app = Shiomi::open(home.clone(), vec![]).unwrap();
         assert!(matches!(app.briefing(), Err(e) if e.to_string().contains("A.md")));
         fs::write(dir.join("A.md"), "old").unwrap();
         let old = app.briefing().unwrap();
@@ -93,7 +97,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("A.md"), "new").unwrap();
-        let reopened = Shiomi::open("Test".into(), home.clone(), vec![]).unwrap();
+        let reopened = Shiomi::open(home.clone(), vec![]).unwrap();
         assert_eq!(reopened.settings("ping").policy, Policy::Allow);
         assert_eq!(reopened.briefing().unwrap(), format!("entry\n\n{COMMENT}\n\nnew"));
         assert_eq!(old, format!("entry\n\n{COMMENT}\n\nold"));

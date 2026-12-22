@@ -307,12 +307,12 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
             let second = (policy != "ask").then(|| reply(&listener, ANSWER));
             (first, second)
         });
-        fs::write(&config, format!("[tools]\nget_time = \"{policy}\"")).unwrap();
+        fs::write(&config, format!("[agent]\nname = 'Sakura'\n[tools]\nget_time = \"{policy}\"")).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "frontend::tests::http::one_shot_messages_with_piped_input", "--nocapture"])
             .env(PORT, port.to_string())
             .env("AGENT_HOME", &home)
-            .env("AGENT_NAME", "Sakura")
+            .env("AGENT_NAME", "IgnoredLegacyName")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -437,7 +437,7 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     fs::write(cwd.join("src/a"), "a").unwrap();
     fs::write(cwd.join("src/z"), "z").unwrap();
     fs::write(home.join("test.txt"), "home").unwrap();
-    let app = Shiomi::open("Test".into(), home.clone(), shiomi::tool::builtins()).unwrap();
+    let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
     let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app);
     let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
     session.set_cwd(&cwd).unwrap();
@@ -535,7 +535,7 @@ fn parallel_calls_round_trip_after_edit() {
         let worker = thread::spawn(move || [reply(&server, calls), reply(&server, end), reply(&server, end)]);
         let home = std::env::temp_dir().join(format!("shiomi-{}-calls-{}", P::NAME, std::process::id()));
         std::fs::create_dir(&home).unwrap();
-        let app = Shiomi::open("Test".into(), home.clone(), shiomi::tool::builtins()).unwrap();
+        let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
         let specs = app.specs();
         let craft = Craft::new(protocol, Local, Local, Reasoning::Low, app);
         let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();

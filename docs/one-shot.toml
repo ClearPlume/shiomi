@@ -1,3 +1,6 @@
+[agent]
+name = "Sakura"
+
 [providers.deepseek]
 api_key = "$DEEPSEEK_API_KEY"
 

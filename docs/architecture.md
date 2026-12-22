@@ -33,7 +33,7 @@ Messages、Chat Completions 和 Generate Content 都可以在同一轮内处理�
 
 ## 系统指令如何进入会话
 
-Shiomi 由 `AGENT_NAME` 和可选的 `AGENT_HOME` 确定实例工作区。实例从 `<home>/settings.toml` 读取工具设置和系统指令的加载顺序。`/tools` 和 `/system` 共用设置写入逻辑。各自只改动对应部分，先保存文件，再更新内存。
+Shiomi 先由 `AGENT_HOME` 确定实例工作区，未指定时使用 `~/.shiomi`。再从 `<home>/settings.toml` 读取 Agent 名称、服务商凭据配置、工具设置和系统指令的加载顺序。`/tools` 和 `/system` 共用设置写入逻辑。各自只改动对应部分，先保存文件，再更新内存。
 
 每次 Launch 开始时，Craft 向 Shiomi 获取系统指令。Shiomi 按[系统指令的加载规则](design.md#实例配置与系统指令)先读 `<home>/system/AGENTS.md`，再读取已启用的文件，拼成 briefing。Craft 在本轮每次请求时将同一份 briefing 交给协议。Program 不保存系统指令或其引用。
 

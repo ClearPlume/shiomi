@@ -20,7 +20,7 @@ pub(super) struct Mock(Sender<(Value, String)>, shiomi::app::Shiomi);
 
 pub(super) fn test_app() -> shiomi::app::Shiomi {
     let home = std::env::temp_dir().join(format!("shiomi-mock-{}", std::process::id()));
-    shiomi::app::Shiomi::open("Test".into(), home, vec![]).unwrap()
+    shiomi::app::Shiomi::open(home, vec![]).unwrap()
 }
 
 impl Fly for Mock {

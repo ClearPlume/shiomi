@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn explicit_choices_survive_policy_changes() {
         let path = std::env::temp_dir().join(format!("shiomi-draft-{}", std::process::id()));
-        let app = Shiomi::open("Test".into(), path.clone(), vec![]).unwrap();
+        let app = Shiomi::open(path.clone(), vec![]).unwrap();
         let items = (0..3)
             .map(|n| Review {
                 call: ToolCall {

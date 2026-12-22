@@ -14,10 +14,14 @@ Burn.output 保存模型产生的 Element，包括正文、思考概述和工具
 
 一个 Shiomi 实例运行一个 Agent。以 Sakura 为例，打开新会话时，她仍能访问同一份提示词、技能和工作文件。每个会话有独立的历史和策略覆盖。模型、服务商和协议由 Binding 记录，不决定 Agent 的身份。
 
-| 配置 | 用途 |
-|---|---|
-| `AGENT_NAME` | Agent 名称，例如 `Sakura` |
-| `AGENT_HOME` | 可指定实例工作区，默认 `~/.shiomi/{AGENT_NAME}` |
+环境变量 `AGENT_HOME` 指定实例工作区，省略时使用 `~/.shiomi`。先定位工作区，再从其中的 `settings.toml` 读取名称。名称默认为 `Shiomi`，显式填写时须为非空的单行文本。改名后重启生效，不改变工作区路径，也不改写已有的系统指令。
+
+```toml
+[agent]
+name = "Sakura"
+```
+
+原先使用 `AGENT_NAME=Sakura` 的实例可将 `AGENT_HOME` 设为原目录的完整路径（如 `C:/Users/me/.shiomi/Sakura`），再把上面的配置写入该目录的设置文件。程序不再读取 `AGENT_NAME`。
 
 设置文件固定为 `<home>/settings.toml`，缺失时使用默认设置。系统指令集中放在 `<home>/system/`。例如 Sakura 的工作区可以这样组织。
 
@@ -33,7 +37,7 @@ Sakura/
 
 ### 固定入口
 
-`system/AGENTS.md` 始终最先加载。若入口缺失，Shiomi 自动创建所需目录和入口文件。以 `AGENT_NAME=Sakura` 为例，初始内容如下。
+`system/AGENTS.md` 始终最先加载。若入口缺失，Shiomi 自动创建所需目录和入口文件。以 `[agent]` 中的 `name = "Sakura"` 为例，初始内容如下。
 
 ```markdown
 <!-- shiomi: You can freely edit this file. This comment is automatically removed from the system prompt. -->
