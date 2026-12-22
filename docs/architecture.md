@@ -100,6 +100,32 @@ pub trait Tool {
 
 构造 Craft 时，Rust 在编译期检查 ModelFor<V>、Serves<P> 和 P: Protocol。服务商可以先声明端点，协议实现就绪后才能用于对话。密钥是否存在、远端是否接受报文、响应是否符合协议仍要在运行时判断。系统提示独立传入，因为有的协议把它放入消息数组，有的放入顶层字段。
 
+### 模型目录的目标类型
+
+以上是当前实现。接入[模型目录与预设](design.md#模型目录与预设)时删除静态模型家族枚举和 `ModelFor<V>`。保留服务商和协议各自的 Rust 类型。配置里的 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
+
+- Shiomi 共享各服务商的 `Catalog<V>`。目录持有服务商实例、上次成功更新时间和 `ModelInfo` 列表。条目保留原始 ID 及可选的名称、描述和发布时间。
+- `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，现有服务商都是零大小类型，无需 `PhantomData`。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。
+- `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。空会话选择成功时同步更新执行器和 Program 的 Binding。未选择时允许浏览设置，不构造虚假模型或发起请求。
+
+```rust
+pub enum Engine {
+    DeepSeekMessages(Messages, Model<DS>),
+    DeepSeekChat(ChatCompletions, Model<DS>),
+    AnthropicMessages(Messages, Model<Anthropic>),
+    GoogleGenerate(GenerateContent, Model<Google>),
+    OpenAIChat(ChatCompletions, Model<OpenAI>),
+    OpenRouterChat(ChatCompletions, Model<OpenRouter>),
+    XAIChat(ChatCompletions, Model<xAI>),
+    XiaomiMessages(Messages, Model<Xiaomi>),
+    XiaomiChat(ChatCompletions, Model<Xiaomi>),
+}
+```
+
+枚举定义本身不会检查 `Serves<P>`。每个变体将协议与模型一起交给要求 `P: Protocol, V: Serves<P>` 的泛型请求函数，编译器在分派处检查组合。构造 Engine 时按服务商匹配可选协议，同时处理默认值和不支持的组合，无需另列 `PROTOCOLS`。只声明端点的 Responses 和 Interactions 暂不进入 Engine。
+
+Session 持有当前推理等级。发起时写入 Launch，同轮所有 Burn 使用这份值。将 `Serves<P>` 的映射改为 `fn reasoning(model: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning`，关联类型保留 `Serialize`，去掉强制的 `From<Reasoning>`。适配器可按模型处理差异，也可复用已有转换。
+
 ## 从字节到一次 Burn
 
 StreamBody 读取 SSE 数据行，把协议解析交给 extract。合法但不产出内容的行可以跳过；读到协议终止原因时记为正常结束；未给终止原因就遇到 EOF 则报告错误。一个 Chunk 可以带模型名和多个 Piece。Chunk 边界是一次更新的批次，不能用来判断一个文本块或工具调用是否已经完整。
