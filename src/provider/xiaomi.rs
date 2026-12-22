@@ -1,3 +1,5 @@
+use crate::catalog::ModelInfo;
+use crate::error::Error;
 use crate::model::MiMo;
 use crate::protocol::chat_completions::{ChatCompletions, ReasoningField};
 use crate::protocol::messages::Messages;
@@ -12,6 +14,10 @@ pub struct Xiaomi;
 impl Provider for Xiaomi {
     const NAME: &'static str = "Xiaomi";
     const KEY_ENV: &'static str = "XIAOMI_API_KEY";
+
+    fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        super::models::bearer("https://api.xiaomimimo.com/v1/models", &self.key()?)
+    }
 }
 
 impl Serves<ChatCompletions> for Xiaomi {

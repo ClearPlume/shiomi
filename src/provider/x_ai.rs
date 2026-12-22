@@ -1,3 +1,5 @@
+use crate::catalog::ModelInfo;
+use crate::error::Error;
 use crate::model::Grok;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::responses::Responses;
@@ -12,6 +14,10 @@ pub struct xAI;
 impl Provider for xAI {
     const NAME: &'static str = "xAI";
     const KEY_ENV: &'static str = "X_AI_API_KEY";
+
+    fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        super::models::bearer("https://api.x.ai/v1/models", &self.key()?)
+    }
 }
 
 impl Serves<ChatCompletions> for xAI {

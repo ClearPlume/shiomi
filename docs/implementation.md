@@ -153,7 +153,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 ### 模型目录与预设的实施与验收
 
-[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现列表单页解析。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
+[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现各家完整列表获取，尚未接入启动路径。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
 
 讨论时用本机 Python 并行请求过一次七家模型列表，全部成功，共 695 条，耗时约 1.84 秒。仅供估计启动成本，不能作为 Rust 性能或目录数量的验收标准。同步 I/O 可用 `std::thread::scope` 并行拉取，避免串行累加七家等待时间。
 
@@ -183,19 +183,21 @@ cargo run --locked -- tui --cwd $project.FullName
 | xAI | 12 | `data[].id` | — | — | `created` Unix 秒 |
 | Xiaomi | 7 | `data[].id` | — | — | — |
 
-[单页解析](../src/catalog.rs)已用全部 695 条记录离线回放，逐条核对 ID、展示名、描述与时间。同一家未发现重复 ID。目录不从 xAI 的 `aliases` 扩充条目，不用 OpenRouter 的 `canonical_slug` 替换 ID，也不按能力或模态过滤。
+[服务商实现](../src/provider)已用全部 695 条记录通过本地 HTTP 回放，逐条核对 ID、展示名、描述与时间。同一家未发现重复 ID。目录不从 xAI 的 `aliases` 扩充条目，不用 OpenRouter 的 `canonical_slug` 替换 ID，也不按能力或模态过滤。
 
 - DeepSeek 仅返回 `deepseek-flash` 和 `deepseek-v4-pro`。静态 Flash 值 `deepseek-v4-flash` 未列出。预设示例已更新，旧 ID 是否仍可调用未经验证。
 - Google 保留 `models/…` 资源名。Generate Content 构造 URL 时兼容带前缀和旧的裸 ID。本次没有 `nextPageToken`。
 - Anthropic 顶层有 `first_id`、`last_id` 和 `has_more=false`。若 `has_more=true`，解析器要求非空 `last_id`。
-- OpenRouter 顶层 `total_count=488` 与返回数一致，`links.next=null`。后续应在整批收齐后核对总数。非空下一页链接的形式未经实测。
-- 其余四家顶层均只见 `object` 与 `data`。七家均未实际翻页，非末页仅用构造样例验证解析。尚未接入 Rust 拉取、跨页合并与缓存。
+- OpenRouter 顶层 `total_count=488` 与返回数一致，`links.next=null`。实现会在整批收齐后核对总数。非空下一页链接的形式未经实测。
+- 其余四家顶层均只见 `object` 与 `data`。七家实测都只返回一页。多页请求已用本地 HTTP 回环验证，未对真实服务商强制翻页。
+
+各家 `models()` 独立获取完整列表，所有页共用 15 秒请求预算。Google 和 [Anthropic](https://platform.claude.com/docs/en/api/models/list) 分别用 `pageToken` 和 `after_id` 续取。OpenRouter 只沿用原模型列表端点，取下一页链接中的查询参数。重复游标、后续页解析失败或总数不符均返回错误。测试覆盖见 [Google](../src/provider/google.rs)、[Anthropic](../src/provider/anthropic.rs)、[OpenRouter](../src/provider/open_router.rs) 和 [共用列表格式](../src/provider/models.rs)。
 
 #### 实施顺序
 
 建议按以下顺序实施，每步用本地样例或 HTTP 回环验证。
 
-1. **目录与缓存**。接入七家列表接口，按需处理分页。验证同名 ID 按服务商隔离、缺少时间的条目排在最后。模拟一家超时或后续分页失败，检查其旧文件与成功时间不变、其他家正常更新。无缓存时单家失败不阻止其他家使用。注意 [DS::NAME](../src/provider/deepseek.rs) 当前拼作 `DeekSeek`，配置键和缓存文件名应使用 `deepseek`。
+1. **目录与缓存**。用 `Provider::models` 接入目录加载，完成缓存后再处理 `Preflight`。验证同名 ID 按服务商隔离、缺少时间的条目排在最后。模拟一家超时或后续分页失败，检查其旧文件与成功时间不变、其他家正常更新。无缓存时单家失败不阻止其他家使用。DeepSeek 的配置键和缓存文件名使用 `deepseek`。
 2. **类型与请求**。迁移静态枚举、Craft、Fly 和依赖 ModelFor 的测试辅助类型。逐一验证九种 Engine 组合，拒绝不支持的协议。检查 Default 省略控制字段，None 按具体适配发送。保留原有工具调用、签名和历史重建测试。
 3. **配置与启动**。验证默认预设、CLI 优先级、无默认预设和无效预设两种启动路径。检查保存工具或系统指令设置后预设与默认选择仍在。未选模型时 TUI 可浏览，不能发送。空会话选择成功后核对 Binding 与实际请求一致。
 4. **前端**。验证 `/model` 搜索与单家刷新、`/preset` 直接选择与本地重读、失效项标红且不可选。检查 `/think` 的列表与命令、右上角显示和运行中限制。用含工具调用的多 Burn 样例核对所有请求与 Launch 的档位，修改后分别重试和编辑重发，确认使用当前值且 TOML 不变。

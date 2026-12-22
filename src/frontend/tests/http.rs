@@ -16,6 +16,9 @@ struct LocalProvider<V>(V);
 impl<V> Provider for LocalProvider<V> {
     const NAME: &'static str = "local";
     const KEY_ENV: &'static str = "";
+    fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
+        unreachable!("conversation tests do not refresh catalogs")
+    }
     fn key(&self) -> Result<String, Error> {
         Ok("local".into())
     }
@@ -374,6 +377,9 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     impl Provider for Local {
         const NAME: &'static str = "files";
         const KEY_ENV: &'static str = "";
+        fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
+            unreachable!("conversation tests do not refresh catalogs")
+        }
         fn key(&self) -> Result<String, Error> {
             Ok("local".into())
         }
@@ -506,6 +512,9 @@ fn parallel_calls_round_trip_after_edit() {
     impl Provider for Local {
         const NAME: &'static str = "calls";
         const KEY_ENV: &'static str = "";
+        fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
+            unreachable!("conversation tests do not refresh catalogs")
+        }
         fn key(&self) -> Result<String, Error> {
             Ok("local".into())
         }

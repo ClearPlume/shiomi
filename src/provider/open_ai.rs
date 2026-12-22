@@ -1,3 +1,5 @@
+use crate::catalog::ModelInfo;
+use crate::error::Error;
 use crate::model::ChatGPT;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::responses::Responses;
@@ -11,6 +13,10 @@ pub struct OpenAI;
 impl Provider for OpenAI {
     const NAME: &'static str = "OpenAI";
     const KEY_ENV: &'static str = "OPEN_AI_API_KEY";
+
+    fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        super::models::bearer("https://api.openai.com/v1/models", &self.key()?)
+    }
 }
 
 impl Serves<ChatCompletions> for OpenAI {

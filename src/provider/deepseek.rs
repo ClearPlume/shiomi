@@ -1,3 +1,5 @@
+use crate::catalog::ModelInfo;
+use crate::error::Error;
 use crate::model::DeepSeek;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::messages::Messages;
@@ -10,8 +12,12 @@ use serde::Serialize;
 pub struct DS;
 
 impl Provider for DS {
-    const NAME: &'static str = "DeekSeek";
+    const NAME: &'static str = "DeepSeek";
     const KEY_ENV: &'static str = "DEEPSEEK_API_KEY";
+
+    fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        super::models::bearer("https://api.deepseek.com/models", &self.key()?)
+    }
 }
 
 impl Serves<ChatCompletions> for DS {
