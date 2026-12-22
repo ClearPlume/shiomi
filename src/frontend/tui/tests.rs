@@ -37,6 +37,7 @@ fn edit_then_continue_and_retry_from_the_keyboard() {
     assert!(initial_view.replace(' ', "").contains("│思考"));
     assert_eq!(terminal.backend().buffer()[(0, 0)].fg, SKY_BLUE);
     assert_eq!(terminal.backend().buffer()[(2, 1)].fg, SKY_BLUE);
+    assert_eq!(terminal.backend().buffer()[(2, 4)].fg, SAKURA_PINK);
     assert!(!initial_view.contains("<environment_context>"));
     press(&mut tui, [Esc, Home, Char('e')]);
     let view = screen(&mut tui);

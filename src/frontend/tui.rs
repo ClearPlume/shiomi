@@ -23,6 +23,7 @@ use std::fmt::Display;
 use std::time::Instant;
 
 const SKY_BLUE: Color = Color::Rgb(125, 195, 255);
+const SAKURA_PINK: Color = Color::Rgb(255, 155, 232);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -347,7 +348,7 @@ impl<F: Fly> Tui<F> {
         let label = match message.kind {
             Kind::User => Some("You".fg(SKY_BLUE)),
             Kind::Status => Some("状态".yellow()),
-            _ if first_reply => Some(self.agent_name.as_str().magenta()),
+            _ if first_reply => Some(self.agent_name.as_str().fg(SAKURA_PINK)),
             _ => None,
         };
         if let Some(label) = label {
