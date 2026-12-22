@@ -28,7 +28,21 @@ fn describe(src: &Path, dst: &Path, overwrite: bool, recursive: bool) -> String 
         (false, true) => "递归 ",
         _ => "",
     };
-    format!("{flags}{} → {}", src.display(), dst.display())
+    // Leave room for both names in the single-line approval preview.
+    fn compact(path: &Path) -> String {
+        let text = path.to_string_lossy();
+        let mut chars = text.char_indices().rev();
+        match chars.nth(21) {
+            Some((start, _)) if chars.next().is_some() => format!("…{}", &text[start..]),
+            _ => text.into_owned(),
+        }
+    }
+    let full = format!("{flags}{} → {}", src.display(), dst.display());
+    if full.chars().count() <= 50 {
+        full
+    } else {
+        format!("{flags}{} → {}", compact(src), compact(dst))
+    }
 }
 
 pub(super) struct MovePath;

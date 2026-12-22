@@ -167,3 +167,14 @@ fn overwriting_an_alias_does_not_truncate_the_source() {
         }
     });
 }
+
+#[test]
+fn long_transfer_preview_keeps_both_names_and_flags() {
+    let prefix = "目录/".repeat(50);
+    let args = json!({"source":format!("{prefix}原文.txt"),"destination":format!("{prefix}副本.txt"),"overwrite":true,"recursive":true});
+    let tool = RegisteredTool::new(CopyPath);
+    let preview = tool.prepare(&args.to_string()).unwrap().description;
+    for part in ["覆盖", "递归", "原文.txt", "副本.txt"] {
+        assert!(preview.contains(part), "{preview}");
+    }
+}
