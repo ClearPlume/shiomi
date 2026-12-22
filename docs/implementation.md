@@ -136,7 +136,9 @@ CLI 已注册 `get_time` 和[九个文件工具](design.md#文件工具)。[文�
 
 [Generate Content](../src/protocol/generate_content.rs) 声明 functionDeclarations，按顺序读取完整 functionCall，保留各 part 的 thoughtSignature。结果合并为一条 user 消息，functionResponse 按调用顺序排列，有 id 才回传。未开启参数分片模式，遇到 partialArgs 或 willContinue 为真时停止解析，避免用不完整参数执行。
 
-本地 HTTP 测试 parallel_calls_round_trip_after_edit 检查两次 get_time 分别获准、拒绝，核对预览、历史和回传，再编辑正文并续聊。两个协议均待真实服务商验证。
+本地 HTTP 测试 parallel_calls_round_trip_after_edit 检查两次 get_time 分别获准、拒绝，核对预览、历史和回传，再编辑正文并续聊。作者已确认 Chat Completions，Google Generate Content 也已在 TUI 和 OneShot 跑通文件操作。
+
+Google 的一次 OneShot 日志中，四次工具调用后各有空正文，最终回答末尾还有带签名的空正文。TUI 待按空思考的方式标出「正文（无可见内容）」，保留选择和编辑，提示不进入历史。OneShot 管道输入的审批规则保持不变。
 
 [本地 HTTP 测试](../src/frontend/tests/http.rs) 在临时目录演练“看看现在几点，把时间写入 test.txt，读回来确认，再删除”。检查流式展示、实际文件变化、每次请求中的调用与结果、最终只提交一个 Launch。再编辑中间正文并续聊，确认保留当前 Burn 的结果，截掉后续轨迹，不回滚文件。
 
