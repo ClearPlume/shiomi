@@ -361,15 +361,14 @@ impl<F: Fly> Tui<F> {
         }
 
         let prefix = if selected { "▎>".light_blue() } else { "  ".light_blue() };
+        let show_empty = message.content.is_empty() && (next.is_some() || !self.session.busy());
         if let Some(tool) = &message.tool {
             lines.extend(tool.lines(selected, self.chat_area.width, self.session.batch()));
         } else if message.kind == Kind::Reasoning {
-            let text = if message.content.is_empty() && (next.is_some() || !self.session.busy()) {
-                "思考（无可见内容）"
-            } else {
-                &message.content
-            };
+            let text = if show_empty { "思考（无可见内容）" } else { &message.content };
             lines.extend(prefixed(text, vec![prefix, "│ ".into()]).map(|line| line.dark_gray()));
+        } else if message.kind == Kind::Text && show_empty {
+            lines.extend(prefixed("正文（无可见内容）", vec![prefix]).map(|line| line.dark_gray()));
         } else if message.kind == Kind::Failure {
             lines.extend(prefixed(&message.content, vec![prefix]).map(|line| line.red().bold()));
         } else {

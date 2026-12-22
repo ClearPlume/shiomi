@@ -18,6 +18,46 @@ fn settle(tui: &mut Tui<impl Fly>) {
 }
 
 #[test]
+fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
+    use shiomi::program::{
+        content::Element,
+        launch::{Burn, Launch},
+    };
+    use shiomi::protocol::StopReason;
+
+    let mut history = program();
+    history.launches.push(Launch {
+        environment: crate::frontend::tests::test_app().environment().unwrap(),
+        model: "test".into(),
+        directive: "问".into(),
+        launched: Local::now(),
+        trajectory: vec![Burn {
+            served: None,
+            output: vec![Element {
+                content: Content::Text(String::new()),
+                echo: Some("sig".into()),
+            }],
+            stop: StopReason::Stop,
+            results: vec![],
+        }],
+        landing: Some((Landing::Stop, Local::now())),
+    });
+    let (s, rx) = session(Opened::Live(history));
+    let mut tui = Tui::new(s, "agent".into());
+    assert!(screen(&mut tui).contains("正文（无可见内容）"));
+    press(&mut tui, [Esc, End, Enter]);
+    assert!(matches!(&tui.mode, Mode::Edit(editor) if editor.lines() == [""]));
+    press(&mut tui, [Char('改'), Enter]);
+    assert!(!screen(&mut tui).contains("正文（无可见内容）"));
+    press(&mut tui, [Char('续'), Enter]);
+    settle(&mut tui);
+    let (seen, _) = rx.try_recv().unwrap();
+    let element = &seen[0]["trajectory"][0]["output"][0];
+    assert_eq!(element["content"]["Text"], "改");
+    assert_eq!(element["echo"], "sig");
+}
+
+#[test]
 fn edit_then_continue_and_retry_from_the_keyboard() {
     let (s, rx) = session(Opened::Live(program()));
     let mut tui = Tui::new(s, "agent".into());
