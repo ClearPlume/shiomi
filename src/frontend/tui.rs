@@ -314,19 +314,25 @@ impl<F: Fly> Tui<F> {
         self.offsets.clear();
         let mut line_height = 0u16;
 
-        for (index, message) in self.messages.iter().enumerate() {
+        for index in 0..self.messages.len() {
             self.offsets.push(line_height);
-            let message_lines = self.message_to_lines(message, index == self.selected, index == self.messages.len() - 1);
+            let message_lines = self.message_to_lines(index);
             let height = Paragraph::new(message_lines).wrap(Wrap { trim: false }).line_count(self.chat_area.width);
             line_height = line_height.saturating_add(u16::try_from(height).unwrap_or(u16::MAX));
         }
         self.messages_height = line_height;
     }
 
-    fn message_to_lines<'a>(&'a self, message: &'a Row, is_selected: bool, is_last: bool) -> Vec<Line<'a>> {
-        let selected = is_selected && matches!(self.mode, Mode::Select | Mode::Approve | Mode::Note(_));
+    fn message_to_lines(&self, index: usize) -> Vec<Line<'_>> {
+        let message = &self.messages[index];
+        let next = self.messages.get(index + 1);
+        let selected = index == self.selected && matches!(self.mode, Mode::Select | Mode::Approve | Mode::Note(_));
         if let Some(tool) = &message.tool {
-            return tool.lines(selected, self.chat_area.width, self.session.batch());
+            let mut lines = tool.lines(selected, self.chat_area.width, self.session.batch());
+            if next.is_some_and(|row| row.kind != Kind::Tool) {
+                lines.push(Line::default());
+            }
+            return lines;
         }
         // 初始化
         let mut lines = Vec::new();
@@ -367,7 +373,7 @@ impl<F: Fly> Tui<F> {
         } else {
             lines.extend(prefixed(&message.content, vec![prefix]));
         }
-        if !is_last {
+        if next.is_some() {
             lines.push(Line::default());
         }
 

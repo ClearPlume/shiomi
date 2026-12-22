@@ -93,8 +93,8 @@ impl<F: Fly> Tui<F> {
         let mut all_lines = vec![];
         let message_num = self.messages.len();
 
-        for (index, message) in self.messages.iter().enumerate() {
-            let message_lines = self.message_to_lines(message, index == self.selected, index == message_num - 1);
+        for index in 0..message_num {
+            let message_lines = self.message_to_lines(index);
             all_lines.extend(message_lines);
         }
 

@@ -52,45 +52,44 @@ impl ToolRow {
     pub fn lines<'a>(&'a self, selected: bool, width: u16, batch: Option<&'a Batch>) -> Vec<Line<'a>> {
         let name = &self.call.name;
         let mut detail = None;
-        let state = if let Some(result) = &self.result {
-            match &result.outcome {
+        let mut authorization = None;
+        let state;
+        if let Some(result) = &self.result {
+            state = match &result.outcome {
                 Outcome::Executed {
                     grant,
                     success,
                     detail: text,
                 } => {
                     detail = Some(text.as_str());
-                    let grant = match grant {
+                    authorization = Some(match grant {
                         Grant::Asked => "本次允许",
                         Grant::Policy => "策略允许",
-                    };
-                    if *success {
-                        format!("成功 · {grant}")
-                    } else {
-                        format!("失败 · {grant}")
-                    }
+                    });
+                    if *success { Span::default() } else { "失败".red().bold() }
                 }
                 Outcome::Denied(note) => {
                     detail = note.as_deref();
-                    "已拒绝".into()
+                    "已拒绝".yellow()
                 }
-                Outcome::Aborted => "已中止".into(),
-                Outcome::Unresolved => "工具不存在或已禁用".into(),
-                Outcome::IncompleteArguments => "参数截断".into(),
+                Outcome::Aborted => "已中止".yellow(),
+                Outcome::Unresolved => "工具不存在或已禁用".red(),
+                Outcome::IncompleteArguments => "参数截断".red(),
                 Outcome::InvalidArguments(e) => {
                     detail = Some(e.as_str());
-                    "参数错误".into()
+                    "参数错误".red()
                 }
-            }
+            };
         } else if self.running {
-            "执行中".to_string()
+            state = "执行中".green();
         } else if self.index.is_some() {
-            "生成参数".to_string()
+            state = "生成参数".dark_gray();
         } else if let Some(batch) = batch
             && let Some(item) = batch.items.iter().find(|i| i.call.identity == self.call.identity)
         {
             let source = if batch.overrides.contains_key(name) { "会话" } else { "继承全局" };
-            let decision = match batch.preview(item) {
+            let decision = batch.preview(item);
+            let label = match &decision {
                 None => "待决定",
                 Some(Verdict::Allow(Grant::Asked)) => "本次允许",
                 Some(Verdict::Allow(Grant::Policy)) => "自动允许",
@@ -99,31 +98,38 @@ impl ToolRow {
             if let Some(Choice::Deny(note)) = &item.choice {
                 detail = note.as_deref();
             }
-            format!("{source}{} · {decision}", policy_label(Some(batch.policy(name))))
+            let status = format!("{source}{} · {label}", policy_label(Some(batch.policy(name))));
+            state = if decision.is_none() { status.yellow().bold() } else { status.gray() };
         } else {
-            "等待执行".to_string()
-        };
+            state = "等待执行".dark_gray();
+        }
         let args = match self.call.description.as_deref() {
-            Some(d) if d.starts_with(name) => d.to_string(),
-            Some(d) => format!("{name}  {d}"),
-            None => format!("{name}  {}", summary(&self.call.arguments)),
+            Some(d) if d == name && self.call.arguments == "{}" => String::new(),
+            Some(d) => d.strip_prefix(name).and_then(|s| s.strip_prefix("  ")).unwrap_or(d).to_owned(),
+            None => summary(&self.call.arguments),
         };
-        let mut header = format!(
-            "{} {} {state}  {args}",
-            if selected { "▎" } else { " " },
-            if self.expanded { "▾" } else { "▸" }
-        );
+        let mut header = Line::from(vec![
+            if selected { "▎ ".light_blue().bold() } else { "  ".into() },
+            if self.expanded { "▾ ".dark_gray() } else { "▸ ".dark_gray() },
+            name.as_str().cyan(),
+        ]);
+        if !state.content.is_empty() {
+            header.push_span("  ");
+            header.push_span(state);
+        }
+        if !args.is_empty() {
+            header.push_span("  ");
+            header.push_span(args.gray());
+        }
         if let Some(text) = self.result.as_ref().and_then(|r| r.description.as_deref()).or(detail) {
-            header.push_str(" → ");
-            header.push_str(&summary(text));
+            header.push_span(" → ".dark_gray());
+            header.push_span(summary(text).dark_gray());
         }
-        let mut header = summary_line(header, width);
-        if selected {
-            header = header.cyan().bold();
-        }
-        let mut lines = vec![header];
+        let mut lines = vec![summary_line(header, width)];
         if self.expanded {
-            lines.push(Line::from(format!("    {name} · {state}")).cyan());
+            if let Some(grant) = authorization {
+                lines.push(Line::from(vec!["    授权  ".gray(), grant.into()]));
+            }
             lines.extend(prefixed(&self.call.arguments, vec!["    参数  ".gray()]));
             if let Some(text) = detail {
                 let label = if matches!(self.result.as_ref().map(|r| &r.outcome), Some(Outcome::Executed { .. })) {
@@ -139,21 +145,34 @@ impl ToolRow {
 }
 
 // Clip the summary before the wrapping chat paragraph lays it out.
-fn summary_line(mut text: String, width: u16) -> Line<'static> {
-    if Line::from(text.as_str()).width() > usize::from(width) {
-        let mut remaining = usize::from(width.saturating_sub(1));
-        for (i, c) in text.char_indices() {
-            let mut buf = [0; 4];
-            let w = Line::from(&*c.encode_utf8(&mut buf)).width();
-            if remaining < w {
-                text.truncate(i);
-                text.push('…');
+fn summary_line(mut line: Line<'_>, width: u16) -> Line<'_> {
+    if line.width() <= usize::from(width) {
+        return line;
+    }
+    if width == 0 {
+        return Line::default();
+    }
+    let mut remaining = usize::from(width - 1);
+    for (index, span) in line.spans.iter_mut().enumerate() {
+        if span.width() <= remaining {
+            remaining -= span.width();
+            continue;
+        }
+        let mut end = 0;
+        for symbol in span.styled_graphemes(ratatui::prelude::Style::default()) {
+            let w = Span::raw(symbol.symbol).width();
+            if w > remaining {
                 break;
             }
             remaining -= w;
+            end += symbol.symbol.len();
         }
+        span.content.to_mut().truncate(end);
+        line.spans.truncate(index + 1);
+        line.push_span("…".dark_gray());
+        break;
     }
-    Line::from(text)
+    line
 }
 
 impl<F: Fly> Tui<F> {

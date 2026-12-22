@@ -427,3 +427,58 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     assert!(reopened.briefing().unwrap().ends_with("alpha"));
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn consecutive_tools_share_spacing_and_keep_selection_after_expansion() {
+    use ratatui::style::Color;
+    use shiomi::tool::{Grant, Outcome, ToolCall, ToolResult};
+    let (s, _rx) = session(Opened::Live(program()));
+    let mut tui = Tui::new(s, "test".into());
+    tui.preview(Delta::Reasoning("之前".into()));
+    for (index, path) in ["笔记.txt", "草稿.txt"].into_iter().enumerate() {
+        let identity = index.to_string();
+        let call = ToolCall {
+            identity: identity.clone(),
+            id: None,
+            name: "read_file".into(),
+            arguments: serde_json::json!({"path":path}).to_string(),
+            description: None,
+        };
+        let mut result = ToolResult::new(
+            &call,
+            Outcome::Executed {
+                grant: Grant::Asked,
+                success: true,
+                detail: "完整内容".into(),
+            },
+        );
+        result.description = Some("读取 1–2 行".into());
+        tui.preview(Delta::ToolCall { index, call });
+        tui.preview(Delta::Prepared {
+            identity,
+            description: path.into(),
+        });
+        tui.preview(Delta::Finished(result));
+    }
+    tui.preview(Delta::Reasoning("之后".into()));
+    tui.mode = Mode::Select;
+    tui.selected = 1;
+    let view = screen(&mut tui);
+    assert!(view.contains("▎▸read_file笔记.txt→读取1–2行"), "{view}");
+    assert!(!view.contains("成功") && !view.contains("本次允许"));
+    assert_eq!(tui.offsets, [0, 3, 4, 6]);
+    let lines = tui.message_to_lines(1);
+    assert_eq!(lines[0].spans[2].style.fg, Some(Color::Cyan));
+    assert_eq!(lines[0].spans.last().unwrap().style.fg, Some(Color::DarkGray));
+    press(&mut tui, [Char(' ')]);
+    let expanded = screen(&mut tui);
+    assert_eq!(expanded.matches("read_file").count(), 2);
+    assert!(expanded.contains("授权本次允许") && expanded.contains("结果完整内容"), "{expanded}");
+    assert_eq!(tui.offsets, [0, 3, 7, 9]);
+    tui.chat_area = Rect::new(0, 0, 19, 3);
+    tui.selected = 2;
+    tui.reveal();
+    let line = &tui.message_to_lines(2)[0];
+    assert!(line.width() <= 19 && line.to_string().ends_with('…'));
+    assert!(tui.scroll_offset <= tui.offsets[2] && tui.offsets[2] < tui.scroll_offset + 3);
+}
