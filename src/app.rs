@@ -4,7 +4,7 @@ use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -215,17 +215,7 @@ impl Shiomi {
             .ok_or_else(|| Error::Session("未指定实例工作区".into()))?
             .join("settings.toml");
         let text = toml::to_string(&next).map_err(|e| Error::Session(e.to_string()))?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let temp = path.with_added_extension(format!("{}.tmp", std::process::id()));
-        let mut file = fs::File::create_new(&temp)?;
-        let written = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
-        drop(file);
-        if let Err(e) = written.and_then(|_| fs::rename(&temp, path)) {
-            let _ = fs::remove_file(temp);
-            return Err(e.into());
-        }
+        crate::replace_file(&path, text.as_bytes())?;
         *current = next;
         Ok(())
     }

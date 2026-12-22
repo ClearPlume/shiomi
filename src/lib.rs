@@ -24,3 +24,21 @@ pub fn load_env() -> Result<(), Error> {
         Err(e) => Err(Error::Config(ConfigError::ParseError(e))),
     }
 }
+
+fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::Write;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = path.with_added_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&temp)?;
+    let written = file.write_all(contents).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|_| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(temp);
+        return Err(e);
+    }
+    Ok(())
+}
