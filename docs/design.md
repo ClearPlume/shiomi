@@ -60,7 +60,7 @@ TUI 的 `/system` 自动发现目录中的文件，支持查看内容。`AGENTS.
 
 ## 模型目录与预设
 
-以下为已确定的设计，尚未实现。运行时可以直接选择模型，预设是可选的快捷方式。已有历史的会话切换模型后如何续聊、如何处理跨协议签名，另行讨论。
+以下为已确定的设计，已实现目录单页解析。运行时可以直接选择模型，预设是可选的快捷方式。已有历史的会话切换模型后如何续聊、如何处理跨协议签名，另行讨论。
 
 ### 启动与刷新
 
@@ -79,14 +79,14 @@ default_preset = "deepseek-flash"
 
 [presets.deepseek-flash]
 provider = "deepseek"
-model = "deepseek-v4-flash"
+model = "deepseek-flash"
 protocol = "messages"
 reasoning = "max"
 ```
 
 缺少默认预设或加载失败时，TUI 可进入，选定可用模型或预设前不能发送。加载失败时说明原因。OneShot 无可用默认预设时报告错误并以非零状态退出。CLI 保留可选的推理等级参数，启动时显式参数优先于默认预设，均未指定时使用 `Default`。
 
-`/preset` 提供列表、详情和选择，支持直接输入 `/preset deepseek-flash`。按 r 重新读取本地预设，不拉取目录。两个页面都不做编辑表单。目录刷新和预设重读后重新校验。缺少可用目录、模型消失或协议不支持时保留配置，标红、解释原因并禁止选择，不自动替换。例如将上例的服务商改成 Anthropic，应指出 Anthropic 目录里找不到 `deepseek-v4-flash`。
+`/preset` 提供列表、详情和选择，支持直接输入 `/preset deepseek-flash`。按 r 重新读取本地预设，不拉取目录。两个页面都不做编辑表单。目录刷新和预设重读后重新校验。缺少可用目录、模型消失或协议不支持时保留配置，标红、解释原因并禁止选择，不自动替换。例如将上例的服务商改成 Anthropic，应指出 Anthropic 目录里找不到 `deepseek-flash`。
 
 ### 会话推理等级
 

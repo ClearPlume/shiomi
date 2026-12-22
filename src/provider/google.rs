@@ -17,6 +17,7 @@ impl Serves<GenerateContent> for Google {
     type Reasoning = ThinkingField;
 
     fn url(model: &str) -> String {
+        let model = model.strip_prefix("models/").unwrap_or(model);
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse")
     }
 
@@ -47,4 +48,14 @@ impl ModelFor<Google> for Gemini {
             Gemini::Pro => "gemini-3.1-pro-preview",
         }
     }
+}
+
+#[test]
+fn generate_url_accepts_catalog_resource_names() {
+    let url = <Google as Serves<GenerateContent>>::url("models/example");
+    assert_eq!(
+        url,
+        "https://generativelanguage.googleapis.com/v1beta/models/example:streamGenerateContent?alt=sse"
+    );
+    assert_eq!(url, <Google as Serves<GenerateContent>>::url("example"));
 }

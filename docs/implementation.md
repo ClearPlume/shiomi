@@ -153,11 +153,11 @@ cargo run --locked -- tui --cwd $project.FullName
 
 ### 模型目录与预设的实施与验收
 
-[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，尚未实现。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
+[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现列表单页解析。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
 
 讨论时用本机 Python 并行请求过一次七家模型列表，全部成功，共 695 条，耗时约 1.84 秒。仅供估计启动成本，不能作为 Rust 性能或目录数量的验收标准。同步 I/O 可用 `std::thread::scope` 并行拉取，避免串行累加七家等待时间。
 
-本次实测使用以下 GET 地址，保留当时的查询参数。响应结构留到实现时再核对。
+本次实测使用以下 GET 地址，保留当时的查询参数。响应结构见下表后的实测记录。
 
 | 服务商 | 模型列表 GET 地址 |
 | --- | --- |
@@ -168,6 +168,30 @@ cargo run --locked -- tui --cwd $project.FullName
 | Anthropic | `https://api.anthropic.com/v1/models?limit=100` |
 | xAI | `https://api.x.ai/v1/models` |
 | Xiaomi | `https://api.xiaomimimo.com/v1/models` |
+
+#### 2026-12-22 模型列表实测
+
+上表地址各 GET 一次，均返回 HTTP 200。OpenRouter 未带密钥，Google 用 `x-goog-api-key`，Anthropic 用 `x-api-key` 和 `anthropic-version: 2023-06-01`，其余用 Bearer。下表只描述本次响应。
+
+| 服务商 | 条数 | 原始 ID | 展示名 | 描述 | 时间 |
+| --- | ---: | --- | --- | --- | --- |
+| DeepSeek | 2 | `data[].id` | `name` | — | — |
+| Google | 75 | `models[].name` | `displayName` | `description` | — |
+| OpenAI | 95 | `data[].id` | — | — | `created` Unix 秒 |
+| OpenRouter | 488 | `data[].id` | `name` | `description` | `created` Unix 秒 |
+| Anthropic | 16 | `data[].id` | `display_name` | — | `created_at` RFC 3339 |
+| xAI | 12 | `data[].id` | — | — | `created` Unix 秒 |
+| Xiaomi | 7 | `data[].id` | — | — | — |
+
+[单页解析](../src/catalog.rs)已用全部 695 条记录离线回放，逐条核对 ID、展示名、描述与时间。同一家未发现重复 ID。目录不从 xAI 的 `aliases` 扩充条目，不用 OpenRouter 的 `canonical_slug` 替换 ID，也不按能力或模态过滤。
+
+- DeepSeek 仅返回 `deepseek-flash` 和 `deepseek-v4-pro`。静态 Flash 值 `deepseek-v4-flash` 未列出。预设示例已更新，旧 ID 是否仍可调用未经验证。
+- Google 保留 `models/…` 资源名。Generate Content 构造 URL 时兼容带前缀和旧的裸 ID。本次没有 `nextPageToken`。
+- Anthropic 顶层有 `first_id`、`last_id` 和 `has_more=false`。若 `has_more=true`，解析器要求非空 `last_id`。
+- OpenRouter 顶层 `total_count=488` 与返回数一致，`links.next=null`。后续应在整批收齐后核对总数。非空下一页链接的形式未经实测。
+- 其余四家顶层均只见 `object` 与 `data`。七家均未实际翻页，非末页仅用构造样例验证解析。尚未接入 Rust 拉取、跨页合并与缓存。
+
+#### 实施顺序
 
 建议按以下顺序实施，每步用本地样例或 HTTP 回环验证。
 
