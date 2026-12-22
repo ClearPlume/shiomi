@@ -8,6 +8,7 @@ use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 use ureq::http::HeaderValue;
 
+#[derive(Clone, Copy)]
 pub struct Google;
 
 impl Provider for Google {

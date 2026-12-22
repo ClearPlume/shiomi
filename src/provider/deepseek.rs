@@ -9,6 +9,7 @@ use crate::provider::{ModelFor, Provider};
 use crate::request::Reasoning;
 use serde::Serialize;
 
+#[derive(Clone, Copy)]
 pub struct DS;
 
 impl Provider for DS {

@@ -9,6 +9,7 @@ use crate::request::Reasoning;
 use serde::Serialize;
 
 #[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
 pub struct xAI;
 
 impl Provider for xAI {

@@ -6,6 +6,7 @@ use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
 use crate::provider::{ModelFor, Provider};
 
+#[derive(Clone, Copy)]
 pub struct OpenRouter;
 
 impl Provider for OpenRouter {

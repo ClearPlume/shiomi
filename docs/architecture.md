@@ -104,7 +104,7 @@ pub trait Tool {
 
 ### 模型目录的目标类型
 
-以上是当前实现。接入[模型目录与预设](design.md#模型目录与预设)时删除静态模型家族枚举和 `ModelFor<V>`。保留服务商和协议各自的 Rust 类型。配置里的 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
+[目录层](../src/catalog.rs)已实现 `Catalogs`、`Catalog<V>` 和 `Model<V>`。`CatalogProvider` 给参与目录加载的服务商绑定固定的 `ProviderId`，用于选择缓存文件和核对文件归属。当前请求仍使用静态模型。接入[模型目录与预设](design.md#模型目录与预设)时删除静态模型家族枚举和 `ModelFor<V>`。保留服务商和协议各自的 Rust 类型。配置里的 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
 
 - Shiomi 共享各服务商的 `Catalog<V>`。目录持有服务商实例、上次成功更新时间和 `ModelInfo` 列表。条目保留原始 ID 及可选的名称、描述和发布时间。
 - `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，现有服务商都是零大小类型，无需 `PhantomData`。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。

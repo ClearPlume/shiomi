@@ -23,7 +23,7 @@ CLI 已注册 `get_time` 和[九个文件工具](docs/design.md#文件工具)，
 
 Chat Completions 和 Generate Content 已接入工具声明、流式调用组装和结果回传，复用现有审批与执行循环。本地 HTTP 回环已验证同名多调用、拒绝附言和编辑续聊，作者已确认 Chat Completions，并用 Google Generate Content 跑通取时、写入、读回和删除。Responses 和 Google Interactions 仍仅声明端点，接入时需验证编辑后能从保留的历史重建请求。Shell 和 MCP 暂不接入。
 
-[模型目录与预设](docs/design.md#模型目录与预设)已完成七家列表实测与 `Provider::models`。各家自行认证、解析和翻页，只交付完整的 `Vec<ModelInfo>`。下一步完成目录加载与缓存，再接入实例启动阶段 `Preflight`。请求迁移、预设和会话级 `/think` 仍待实现。已确定[目标类型结构](docs/architecture.md#模型目录的目标类型)和[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)。当前仍使用静态模型枚举。每次启动并行刷新各家目录，失败时各自回退到上次成功的缓存。只处理新会话选型，已有历史的会话切换模型暂缓。
+[模型目录与预设](docs/design.md#模型目录与预设)已完成七家列表实测与 `Provider::models`。各家自行认证、解析和翻页，只交付完整的 `Vec<ModelInfo>`。[目录加载与缓存](src/catalog.rs)已实现。下一步接入实例启动阶段 `Preflight`。请求迁移、预设和会话级 `/think` 仍待实现。已确定[目标类型结构](docs/architecture.md#模型目录的目标类型)和[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)。当前 CLI 仍使用静态模型枚举，尚未调用 `Catalogs::load(home)`。接入后每次启动并行刷新各家目录，失败时各自回退到上次成功的缓存。只处理新会话选型，已有历史的会话切换模型暂缓。
 
 后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。讨论思考折叠、日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
 

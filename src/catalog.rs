@@ -1,3 +1,11 @@
+use crate::provider::{
+    Provider, anthropic::Anthropic, deepseek::DS, google::Google, open_ai::OpenAI, open_router::OpenRouter, x_ai::xAI, xiaomi::Xiaomi,
+};
+use std::cmp::Reverse;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -10,3 +18,183 @@ pub struct ModelInfo {
     pub description: Option<String>,
     pub created_at: Option<DateTime<Utc>>,
 }
+
+pub trait CatalogProvider: Provider + Clone {
+    const ID: ProviderId;
+}
+
+impl CatalogProvider for DS {
+    const ID: ProviderId = ProviderId::DeepSeek;
+}
+impl CatalogProvider for Google {
+    const ID: ProviderId = ProviderId::Google;
+}
+impl CatalogProvider for Anthropic {
+    const ID: ProviderId = ProviderId::Anthropic;
+}
+impl CatalogProvider for OpenAI {
+    const ID: ProviderId = ProviderId::OpenAI;
+}
+impl CatalogProvider for OpenRouter {
+    const ID: ProviderId = ProviderId::OpenRouter;
+}
+impl CatalogProvider for xAI {
+    const ID: ProviderId = ProviderId::XAI;
+}
+impl CatalogProvider for Xiaomi {
+    const ID: ProviderId = ProviderId::Xiaomi;
+}
+
+impl ProviderId {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::DeepSeek => "deepseek",
+            Self::Google => "google",
+            Self::Anthropic => "anthropic",
+            Self::OpenAI => "openai",
+            Self::OpenRouter => "openrouter",
+            Self::XAI => "xai",
+            Self::Xiaomi => "xiaomi",
+        }
+    }
+}
+
+pub struct Model<V> {
+    provider: V,
+    id: String,
+}
+
+impl<V> Model<V> {
+    pub fn provider(&self) -> &V {
+        &self.provider
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    provider: ProviderId,
+    updated_at: DateTime<Utc>,
+    models: Vec<ModelInfo>,
+}
+
+pub struct Catalog<V> {
+    provider: V,
+    path: PathBuf,
+    snapshot: Option<Snapshot>,
+    error: Option<String>,
+}
+
+impl<V: CatalogProvider> Catalog<V> {
+    pub fn load(home: &Path, provider: V) -> Self {
+        let mut catalog = Self {
+            provider,
+            path: home.join("cache/models").join(format!("{}.json", V::ID.key())),
+            snapshot: None,
+            error: None,
+        };
+        catalog.refresh();
+        catalog
+    }
+
+    pub fn updated_at(&self) -> Option<DateTime<Utc>> {
+        self.snapshot.as_ref().map(|s| s.updated_at)
+    }
+
+    pub fn models(&self) -> &[ModelInfo] {
+        self.snapshot.as_ref().map_or(&[], |s| &s.models)
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn resolve(&self, id: &str) -> Option<Model<V>> {
+        let info = self.models().iter().find(|m| m.id == id)?;
+        Some(Model {
+            provider: self.provider.clone(),
+            id: info.id.clone(),
+        })
+    }
+
+    /// A failed manual refresh keeps an already loaded snapshot, even if the file was removed.
+    pub fn refresh(&mut self) {
+        match self.fetch_and_save() {
+            Ok(snapshot) => {
+                self.snapshot = Some(snapshot);
+                self.error = None;
+            }
+            Err(mut message) => {
+                if self.snapshot.is_none() {
+                    match self.read_cache() {
+                        Ok(snapshot) => self.snapshot = Some(snapshot),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => message.push_str(&format!("; reading {}: {e}", self.path.display())),
+                    }
+                }
+                self.error = Some(message);
+            }
+        }
+    }
+
+    fn fetch_and_save(&self) -> Result<Snapshot, String> {
+        let mut models = self.provider.models().map_err(|e| e.to_string())?;
+        models.sort_by_key(|m| Reverse(m.created_at));
+        let snapshot = Snapshot {
+            provider: V::ID,
+            updated_at: Utc::now(),
+            models,
+        };
+        let bytes = serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?;
+        crate::replace_file(&self.path, &bytes).map_err(|e| format!("writing {}: {e}", self.path.display()))?;
+        Ok(snapshot)
+    }
+
+    fn read_cache(&self) -> io::Result<Snapshot> {
+        let mut snapshot: Snapshot = serde_json::from_slice(&fs::read(&self.path)?)?;
+        if snapshot.provider != V::ID || snapshot.models.iter().any(|m| m.id.trim().is_empty()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid model catalog"));
+        }
+        snapshot.models.sort_by_key(|m| Reverse(m.created_at));
+        Ok(snapshot)
+    }
+}
+
+pub struct Catalogs {
+    pub deepseek: Catalog<DS>,
+    pub google: Catalog<Google>,
+    pub anthropic: Catalog<Anthropic>,
+    pub openai: Catalog<OpenAI>,
+    pub openrouter: Catalog<OpenRouter>,
+    pub xai: Catalog<xAI>,
+    pub xiaomi: Catalog<Xiaomi>,
+}
+
+impl Catalogs {
+    pub fn load(home: &Path) -> Self {
+        std::thread::scope(|scope| {
+            let deepseek = scope.spawn(|| Catalog::load(home, DS));
+            let google = scope.spawn(|| Catalog::load(home, Google));
+            let anthropic = scope.spawn(|| Catalog::load(home, Anthropic));
+            let openai = scope.spawn(|| Catalog::load(home, OpenAI));
+            let openrouter = scope.spawn(|| Catalog::load(home, OpenRouter));
+            let xai = scope.spawn(|| Catalog::load(home, xAI));
+            let xiaomi = scope.spawn(|| Catalog::load(home, Xiaomi));
+            Self {
+                deepseek: deepseek.join().unwrap(),
+                google: google.join().unwrap(),
+                anthropic: anthropic.join().unwrap(),
+                openai: openai.join().unwrap(),
+                openrouter: openrouter.join().unwrap(),
+                xai: xai.join().unwrap(),
+                xiaomi: xiaomi.join().unwrap(),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
