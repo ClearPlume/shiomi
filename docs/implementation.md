@@ -157,6 +157,18 @@ cargo run --locked -- tui --cwd $project.FullName
 
 讨论时用本机 Python 并行请求过一次七家模型列表，全部成功，共 695 条，耗时约 1.84 秒。仅供估计启动成本，不能作为 Rust 性能或目录数量的验收标准。同步 I/O 可用 `std::thread::scope` 并行拉取，避免串行累加七家等待时间。
 
+本次实测使用以下 GET 地址，保留当时的查询参数。响应结构留到实现时再核对。
+
+| 服务商 | 模型列表 GET 地址 |
+| --- | --- |
+| DeepSeek | `https://api.deepseek.com/models` |
+| Google | `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000` |
+| OpenAI | `https://api.openai.com/v1/models` |
+| OpenRouter | `https://openrouter.ai/api/v1/models` |
+| Anthropic | `https://api.anthropic.com/v1/models?limit=100` |
+| xAI | `https://api.x.ai/v1/models` |
+| Xiaomi | `https://api.xiaomimimo.com/v1/models` |
+
 建议按以下顺序实施，每步用本地样例或 HTTP 回环验证。
 
 1. **目录与缓存**。接入七家列表接口，按需处理分页。验证同名 ID 按服务商隔离、缺少时间的条目排在最后。模拟一家超时或后续分页失败，检查其旧文件与成功时间不变、其他家正常更新。无缓存时单家失败不阻止其他家使用。注意 [DS::NAME](../src/provider/deepseek.rs) 当前拼作 `DeekSeek`，配置键和缓存文件名应使用 `deepseek`。
