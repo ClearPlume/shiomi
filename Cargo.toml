@@ -1,6 +1,6 @@
 [package]
 name = "shiomi"
-description = "潮見，看不同的水映同一朵 Sakura"
+description = "潮见，看不同的水映同一朵 Sakura"
 version = "0.1.0"
 edition = "2024"
 

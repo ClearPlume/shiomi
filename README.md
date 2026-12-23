@@ -1,4 +1,4 @@
-# Shiomi · 潮見
+# Shiomi · 潮见
 
 > 看不同的水映同一朵 Sakura
 
