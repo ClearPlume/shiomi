@@ -50,6 +50,40 @@ fn think_list_and_direct_commands_do_not_send_messages() {
 }
 
 #[test]
+fn selection_commands_preserve_draft_and_reject_running_or_started_sessions() {
+    let (session, seen) = session(Opened::Live(program()));
+    let mut tui = Tui::new(session);
+    press(&mut tui, [Char('问'), Home, Char('/')]);
+    let menu = screen(&mut tui);
+    assert!(menu.contains("/model") && menu.contains("/preset"));
+    press(&mut tui, "model".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert!(matches!(tui.mode, Mode::Model(_)));
+    assert!(screen(&mut tui).contains("deepseek"));
+    press(&mut tui, [Right]);
+    assert!(screen(&mut tui).contains("google"));
+    press(&mut tui, [Esc, Char('/')]);
+    press(&mut tui, "preset unknown".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert!(screen(&mut tui).contains("找不到预设"));
+    assert_eq!(tui.textarea.lines(), ["问"]);
+    assert!(seen.try_recv().is_err());
+
+    press(&mut tui, [Esc, Enter]);
+    assert!(tui.session.busy());
+    press(&mut tui, "/preset".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert!(matches!(tui.mode, Mode::Insert));
+    assert!(screen(&mut tui).contains("响应尚未结束"));
+    settle(&mut tui);
+    press(&mut tui, "/model".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert!(matches!(tui.mode, Mode::Insert));
+    assert!(screen(&mut tui).contains("已有历史的会话不能切换模型"));
+    assert_eq!(tui.session.program().launches.len(), 1);
+}
+
+#[test]
 fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
     use shiomi::program::{
         content::Element,

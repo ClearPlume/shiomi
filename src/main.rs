@@ -67,7 +67,7 @@ fn start(app: shiomi::app::Shiomi, reasoning: Option<Reasoning>, cwd: Option<std
     let preset = app.default_preset();
     let mut session = Session::unselected(app.clone(), preset.as_ref().err().map(ToString::to_string))?;
     if let Ok(preset) = preset {
-        session.select(preset.engine.clone(), startup_reasoning(reasoning, preset.reasoning))?;
+        session.select(preset.engine, startup_reasoning(reasoning, preset.reasoning))?;
     }
     if let Some(cwd) = cwd {
         session.set_cwd(&cwd)?;
@@ -80,6 +80,10 @@ fn startup_reasoning(explicit: Option<Reasoning>, configured: Reasoning) -> Reas
 }
 
 impl Fly for Craft {
+    fn from_engine(engine: shiomi::engine::Engine, app: shiomi::app::Shiomi) -> Result<Self, Error> {
+        Ok(Craft::new(engine, app))
+    }
+
     fn app(&self) -> shiomi::app::Shiomi {
         self.app().clone()
     }

@@ -1,6 +1,7 @@
 mod event;
 mod hint;
 mod render;
+mod selection;
 mod system;
 mod tools;
 use std::collections::HashSet;
@@ -70,14 +71,22 @@ pub struct Tui<F> {
     show_environment: bool,
     tool_index: usize,
     progress: Option<(usize, usize)>,
+    refresh: Option<(shiomi::provider::ProviderId, std::thread::JoinHandle<Result<(), Error>>)>,
 }
 
-const COMMANDS: [(&str, &str); 3] = [("/tools", "工具管理"), ("/system", "系统指令"), ("/think", "推理等级")];
+const COMMANDS: [(&str, &str); 5] = [
+    ("/tools", "工具管理"),
+    ("/system", "系统指令"),
+    ("/think", "推理等级"),
+    ("/model", "选择模型"),
+    ("/preset", "选择预设"),
+];
 
 const THINK: [Reasoning; 5] = [Reasoning::Default, Reasoning::None, Reasoning::Low, Reasoning::Medium, Reasoning::Max];
 
-fn think_args(input: &str) -> bool {
-    input.strip_prefix("/think").is_some_and(|suffix| suffix.starts_with(char::is_whitespace))
+fn command_args(input: &str) -> Option<(&str, &str)> {
+    let (name, args) = input.split_once(char::is_whitespace)?;
+    matches!(name, "/think" | "/preset").then_some((name, args.trim()))
 }
 
 fn commands(prefix: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -89,6 +98,8 @@ enum Mode {
     Select,
     Tools,
     Think(usize),
+    Model(selection::ModelPage),
+    Preset(selection::PresetPage),
     System(system::SystemPage),
     Approve,
     Note(TextArea<'static>),
@@ -108,6 +119,8 @@ impl Display for Mode {
             Mode::Select => write!(f, "Select"),
             Mode::Tools => write!(f, "Tools"),
             Mode::Think(_) => write!(f, "Think"),
+            Mode::Model(_) => write!(f, "Model"),
+            Mode::Preset(_) => write!(f, "Preset"),
             Mode::System(_) => write!(f, "System"),
             Mode::Approve => write!(f, "Approve"),
             Mode::Note(..) => write!(f, "拒绝附言"),
@@ -141,6 +154,7 @@ impl<F: Fly> Tui<F> {
             show_environment: false,
             tool_index: 0,
             progress: None,
+            refresh: None,
         };
         tui.rebuild();
         tui

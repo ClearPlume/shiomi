@@ -20,6 +20,7 @@ impl<F: Fly> Tui<F> {
             }
         }
         self.poll_flight();
+        self.poll_catalog_refresh();
         if let Some((_, _, created)) = &self.hint
             && created.elapsed() > Duration::from_secs(5)
         {
@@ -39,6 +40,8 @@ impl<F: Fly> Tui<F> {
         }
         match self.mode {
             Mode::Tools => self.manage(key),
+            Mode::Model(_) => self.model_key(key),
+            Mode::Preset(_) => self.preset_key(key),
             Mode::Think(index) => match key.code {
                 KeyCode::Esc => self.mode = Mode::Insert,
                 KeyCode::Up => self.mode = Mode::Think(index.saturating_sub(1)),
@@ -100,25 +103,34 @@ impl<F: Fly> Tui<F> {
         self.enter_approval();
     }
 
-    fn open_command(&mut self, name: &str) {
+    fn open_command(&mut self, name: &str) -> bool {
         self.hint = None;
         match name {
             "/tools" => self.mode = Mode::Tools,
             "/think" => self.mode = Mode::Think(super::THINK.iter().position(|r| *r == self.session.reasoning()).unwrap_or(0)),
+            "/model" | "/preset" => return self.open_selection(name),
             "/system" => match super::system::SystemPage::open(&self.session.app()) {
                 Ok(page) => self.mode = Mode::System(page),
                 Err(e) => self.hint(e, HintLevel::Error),
             },
             _ => unreachable!(),
         }
+        true
+    }
+
+    fn apply_command_args(&mut self, name: &str, args: &str) -> bool {
+        if args.is_empty() {
+            return self.open_command(name);
+        }
+        if name == "/preset" {
+            return self.choose_preset(args);
+        }
+        self.apply_think_command(args)
     }
 
     fn apply_think_command(&mut self, input: &str) -> bool {
-        let mut words = input.split_whitespace().skip(1);
-        let Some(level) = words.next() else {
-            self.open_command("/think");
-            return true;
-        };
+        let mut words = input.split_whitespace();
+        let level = words.next().unwrap();
         if words.next().is_some() {
             self.hint("/think 只接受一个等级", HintLevel::Error);
             return false;
@@ -144,8 +156,8 @@ impl<F: Fly> Tui<F> {
         match key.code {
             KeyCode::Esc => return,
             KeyCode::Enter | KeyCode::Tab => {
-                if super::think_args(&command) {
-                    if key.code != KeyCode::Enter || !self.apply_think_command(&command) {
+                if let Some((name, args)) = super::command_args(&command) {
+                    if key.code != KeyCode::Enter || !self.apply_command_args(name, args) {
                         self.command = Some(command);
                     }
                 } else if let Some((name, _)) = super::commands(&command).nth(self.command_index) {
@@ -162,7 +174,7 @@ impl<F: Fly> Tui<F> {
                 }
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => command.push(c),
-            _ if super::think_args(&command) => {
+            _ if super::command_args(&command).is_some() => {
                 self.command = Some(command);
                 return;
             }
@@ -176,7 +188,7 @@ impl<F: Fly> Tui<F> {
         if count > 0 {
             self.command_index = self.command_index.min(count - 1);
             self.command = Some(command);
-        } else if super::think_args(&command) {
+        } else if super::command_args(&command).is_some() {
             self.command = Some(command);
         } else {
             self.textarea.insert_str(command);
@@ -204,13 +216,16 @@ impl<F: Fly> Tui<F> {
                 }
                 KeyCode::Enter => {
                     let input = self.textarea.lines().join("\n");
-                    if self.textarea.lines().len() == 1 && super::think_args(&input) {
-                        if self.apply_think_command(&input) {
+                    if self.textarea.lines().len() == 1
+                        && let Some((name, args)) = super::command_args(&input)
+                    {
+                        if self.apply_command_args(name, args) {
                             self.textarea.clear();
                         }
                     } else if let Some((name, _)) = super::COMMANDS.into_iter().find(|(name, _)| self.textarea.lines() == [*name]) {
-                        self.textarea.clear();
-                        self.open_command(name);
+                        if self.open_command(name) {
+                            self.textarea.clear();
+                        }
                     } else if self.chat(input, None) {
                         self.textarea.clear();
                     }

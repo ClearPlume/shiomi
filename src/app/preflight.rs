@@ -1,5 +1,4 @@
 use super::Shiomi;
-use super::preset::ResolvedPreset;
 use crate::catalog::{CatalogReport, Catalogs};
 use crate::error::Error;
 use crate::tool::RegisteredTool;
@@ -29,12 +28,8 @@ impl Preflight {
         // Workers have joined and the instance has not been shared with sessions yet.
         let resources = Arc::get_mut(&mut app.0).unwrap();
         let settings = resources.settings.get_mut().unwrap();
-        resources.presets = settings
-            .presets
-            .iter()
-            .map(|(name, configured)| (name.clone(), ResolvedPreset::resolve(&catalogs, configured.clone())))
-            .collect();
-        resources.catalogs = Some(catalogs);
+        *resources.presets.get_mut().unwrap() = settings.resolve_presets(&catalogs);
+        *resources.catalogs.get_mut().unwrap() = Some(catalogs);
         app
     }
 }
@@ -93,11 +88,12 @@ model = "models/new"
     assert_eq!(binding.model, "models/new");
     assert_eq!(binding.protocol, "chat_completions");
     assert_eq!(preset.reasoning, Reasoning::Max);
-    let ordinary = app.presets()["ordinary"].as_ref().ok().unwrap();
+    let resolved = app.presets();
+    let ordinary = resolved["ordinary"].as_ref().ok().unwrap();
     assert_eq!(ordinary.engine.binding().protocol, "generate_content");
     assert_eq!(ordinary.reasoning, Reasoning::Default);
 
-    let reason = |name: &str| app.presets()[name].as_ref().err().unwrap().as_str();
+    let reason = |name: &str| resolved[name].as_ref().err().unwrap().as_str();
     assert!(reason("gone").contains("找不到模型 DeepSeek Flash"));
     assert!(reason("unsupported").contains("不支持协议"));
     assert_eq!(reason("invalid"), "预设字段 reasoning 无效");
@@ -128,5 +124,41 @@ model = "models/new"
         assert!(app.default_preset().err().unwrap().to_string().contains(expected));
         assert!(app.presets()["good"].is_ok());
     }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn reload_presets_keeps_other_settings_and_rejects_invalid_file_atomically() {
+    use crate::catalog::tests::engine_catalogs;
+    use std::fs;
+    let home = std::env::temp_dir().join(format!("shiomi-reload-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let path = home.join("settings.toml");
+    fs::write(&path, "[presets.old]\nprovider='deepseek'\nmodel='models/new'\n").unwrap();
+    let app = Preflight::prepare_models(Shiomi::open(home.clone(), vec![]).unwrap(), engine_catalogs());
+    let deepseek = crate::provider::ProviderId::DeepSeek;
+    let google = crate::provider::ProviderId::Google;
+    let original = app.catalog_view(deepseek).unwrap();
+    let other = app.catalog_view(google).unwrap();
+    let refreshed = app.refresh_catalog(deepseek).unwrap();
+    assert!(refreshed.error.is_some());
+    assert_eq!(refreshed.updated_at, original.updated_at);
+    assert_eq!(refreshed.models, original.models);
+    assert_eq!(app.catalog_view(google).unwrap().error, other.error);
+    assert_eq!(app.resolve_model(deepseek, "models/new").unwrap().binding().protocol, "messages");
+    assert!(app.resolve_preset("old").is_ok());
+    fs::write(
+        &path,
+        "[tools.test]\nenabled=false\n[presets.new]\nprovider='google'\nmodel='models/new'\n[presets.bad]\nprovider='google'\nmodel='missing'\n",
+    )
+    .unwrap();
+    app.reload_presets().unwrap();
+    assert!(app.resolve_preset("new").is_ok());
+    assert!(app.resolve_preset("old").is_err());
+    assert!(app.presets()["bad"].is_err());
+    assert!(app.settings("test").enabled);
+    fs::write(&path, "[presets\nsecret='value'").unwrap();
+    assert!(app.reload_presets().is_err());
+    assert!(app.resolve_preset("new").is_ok());
     fs::remove_dir_all(home).unwrap();
 }

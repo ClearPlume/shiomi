@@ -15,6 +15,7 @@ struct Preset {
     reasoning: Reasoning,
 }
 
+#[derive(Clone)]
 pub struct ResolvedPreset {
     pub engine: Engine,
     pub reasoning: Reasoning,

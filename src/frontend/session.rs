@@ -2,8 +2,8 @@ use super::relay::{Approval, Event, Flight, Relay};
 use shiomi::app::{Policy, Shiomi, approval::Batch};
 use shiomi::engine::Engine;
 use shiomi::error::Error;
+use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
-use shiomi::flight::{Craft, Pilot};
 use shiomi::program::content::Content;
 use shiomi::program::launch::Environment;
 use shiomi::program::launch::{Landing, Launch};
@@ -44,6 +44,13 @@ impl<F: Fly> Executor<F> {
 }
 
 pub trait Fly: Send + Sync + 'static {
+    fn from_engine(_engine: Engine, _app: Shiomi) -> Result<Self, Error>
+    where
+        Self: Sized,
+    {
+        Err(Error::Session("当前执行器不支持选择模型".into()))
+    }
+
     fn app(&self) -> Shiomi;
     fn binding(&self) -> Binding;
     fn fly<T: Pilot>(
@@ -84,10 +91,22 @@ impl<F: Fly> Session<F> {
         Self::open(Opened::Live(Program::default()), executor)
     }
 
-    pub(super) fn bind(&mut self, fly: F, reasoning: Reasoning) -> Result<(), Error> {
+    pub(super) fn check_selection(&mut self) -> Result<(), Error> {
+        self.editable()?;
         if !self.program.launches.is_empty() {
             return Err(Error::Session("已有历史的会话不能切换模型".into()));
         }
+        Ok(())
+    }
+
+    pub fn select(&mut self, engine: Engine, reasoning: Reasoning) -> Result<(), Error> {
+        self.check_selection()?;
+        let fly = F::from_engine(engine, self.app())?;
+        self.bind(fly, reasoning)
+    }
+
+    pub(super) fn bind(&mut self, fly: F, reasoning: Reasoning) -> Result<(), Error> {
+        self.check_selection()?;
         let binding = fly.binding();
         self.set_reasoning(reasoning)?;
         // set_reasoning checked that the Session has exclusive access to the history.
@@ -272,12 +291,5 @@ impl<F: Fly> Session<F> {
         launch.landing = Some((Landing::Stop, chrono::Local::now()));
         launches.truncate(turn + 1);
         Ok(())
-    }
-}
-
-impl Session<Craft> {
-    pub fn select(&mut self, engine: Engine, reasoning: Reasoning) -> Result<(), Error> {
-        let craft = Craft::new(engine, self.app());
-        self.bind(craft, reasoning)
     }
 }

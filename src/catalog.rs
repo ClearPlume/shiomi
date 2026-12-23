@@ -75,13 +75,14 @@ impl<V> Model<V> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Snapshot {
     provider: ProviderId,
     updated_at: DateTime<Utc>,
     models: Vec<ModelInfo>,
 }
 
+#[derive(Clone)]
 pub struct Catalog<V> {
     provider: V,
     path: PathBuf,
@@ -168,6 +169,7 @@ impl<V: CatalogProvider> Catalog<V> {
     }
 }
 
+#[derive(Clone)]
 pub struct Catalogs {
     pub deepseek: Catalog<DS>,
     pub google: Catalog<Google>,
@@ -178,6 +180,23 @@ pub struct Catalogs {
     pub xiaomi: Catalog<Xiaomi>,
 }
 
+#[derive(Clone)]
+pub struct CatalogView {
+    pub models: Vec<ModelInfo>,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub error: Option<String>,
+}
+
+impl<V: CatalogProvider> Catalog<V> {
+    fn view(&self) -> CatalogView {
+        CatalogView {
+            models: self.models().to_vec(),
+            updated_at: self.updated_at(),
+            error: self.error().map(str::to_owned),
+        }
+    }
+}
+
 pub struct CatalogReport {
     pub provider: ProviderId,
     pub count: Option<usize>,
@@ -185,6 +204,42 @@ pub struct CatalogReport {
 }
 
 impl Catalogs {
+    pub fn view(&self, provider: ProviderId) -> CatalogView {
+        match provider {
+            ProviderId::DeepSeek => self.deepseek.view(),
+            ProviderId::Google => self.google.view(),
+            ProviderId::Anthropic => self.anthropic.view(),
+            ProviderId::OpenAI => self.openai.view(),
+            ProviderId::OpenRouter => self.openrouter.view(),
+            ProviderId::XAI => self.xai.view(),
+            ProviderId::Xiaomi => self.xiaomi.view(),
+        }
+    }
+
+    pub fn refresh(&mut self, provider: ProviderId) {
+        match provider {
+            ProviderId::DeepSeek => self.deepseek.refresh(),
+            ProviderId::Google => self.google.refresh(),
+            ProviderId::Anthropic => self.anthropic.refresh(),
+            ProviderId::OpenAI => self.openai.refresh(),
+            ProviderId::OpenRouter => self.openrouter.refresh(),
+            ProviderId::XAI => self.xai.refresh(),
+            ProviderId::Xiaomi => self.xiaomi.refresh(),
+        }
+    }
+
+    pub fn replace_provider(&mut self, other: Self, provider: ProviderId) {
+        match provider {
+            ProviderId::DeepSeek => self.deepseek = other.deepseek,
+            ProviderId::Google => self.google = other.google,
+            ProviderId::Anthropic => self.anthropic = other.anthropic,
+            ProviderId::OpenAI => self.openai = other.openai,
+            ProviderId::OpenRouter => self.openrouter = other.openrouter,
+            ProviderId::XAI => self.xai = other.xai,
+            ProviderId::Xiaomi => self.xiaomi = other.xiaomi,
+        }
+    }
+
     pub(crate) fn load(app: &crate::app::Shiomi, report: impl Fn(CatalogReport) + Sync) -> Self {
         fn load<V: CatalogProvider>(
             app: &crate::app::Shiomi,

@@ -102,34 +102,116 @@ struct Resources {
     home: Option<PathBuf>,
     settings: Mutex<Settings>,
     tools: Vec<RegisteredTool>,
-    catalogs: Option<crate::catalog::Catalogs>,
-    presets: BTreeMap<String, Result<ResolvedPreset, String>>,
+    catalogs: RwLock<Option<crate::catalog::Catalogs>>,
+    presets: RwLock<BTreeMap<String, Result<ResolvedPreset, String>>>,
+    catalog_refresh: Mutex<()>,
     running: RwLock<()>,
+}
+
+fn read_settings(path: &Path) -> Result<Settings, Error> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) => return Err(e.into()),
+    };
+    toml::from_str(&text).map_err(|e| {
+        // The source line and deserializer message may contain a literal API key.
+        let line = e
+            .span()
+            .map_or(1, |r| text.as_bytes()[..r.start].iter().filter(|&&c| c == b'\n').count() + 1);
+        Error::Session(format!("{} 第 {line} 行配置无效", path.display()))
+    })
+}
+
+impl Settings {
+    fn resolve_presets(&self, catalogs: &crate::catalog::Catalogs) -> BTreeMap<String, Result<ResolvedPreset, String>> {
+        self.presets
+            .iter()
+            .map(|(name, value)| (name.clone(), ResolvedPreset::resolve(catalogs, value.clone())))
+            .collect()
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Shiomi(Arc<Resources>);
 
 impl Shiomi {
-    pub fn catalogs(&self) -> Option<&crate::catalog::Catalogs> {
-        self.0.catalogs.as_ref()
+    pub fn catalogs(&self) -> Option<crate::catalog::Catalogs> {
+        self.0.catalogs.read().unwrap().clone()
     }
 
-    pub fn presets(&self) -> &BTreeMap<String, Result<ResolvedPreset, String>> {
-        &self.0.presets
+    pub fn presets(&self) -> BTreeMap<String, Result<ResolvedPreset, String>> {
+        self.0.presets.read().unwrap().clone()
     }
 
-    pub fn default_preset(&self) -> Result<&ResolvedPreset, Error> {
+    pub fn default_preset(&self) -> Result<ResolvedPreset, Error> {
         let settings = self.0.settings.lock().unwrap();
         let name = settings
             .default_preset
             .as_deref()
             .ok_or_else(|| Error::Session("未配置默认预设（default_preset）".into()))?;
-        match self.presets().get(name) {
-            Some(Ok(preset)) => Ok(preset),
+        match self.0.presets.read().unwrap().get(name) {
+            Some(Ok(preset)) => Ok(preset.clone()),
             Some(Err(reason)) => Err(Error::Session(format!("默认预设 {name:?} 无法使用 · {reason}"))),
             None => Err(Error::Session(format!("找不到默认预设 {name:?}"))),
         }
+    }
+
+    pub fn resolve_preset(&self, name: &str) -> Result<ResolvedPreset, Error> {
+        match self.0.presets.read().unwrap().get(name) {
+            Some(Ok(preset)) => Ok(preset.clone()),
+            Some(Err(reason)) => Err(Error::Session(format!("预设 {name:?} 无法使用 · {reason}"))),
+            None => Err(Error::Session(format!("找不到预设 {name:?}"))),
+        }
+    }
+
+    pub fn resolve_model(&self, provider: crate::provider::ProviderId, model: &str) -> Result<crate::engine::Engine, Error> {
+        let catalogs = self.0.catalogs.read().unwrap();
+        crate::engine::Engine::resolve(
+            catalogs.as_ref().ok_or_else(|| Error::Session("模型目录不可用".into()))?,
+            provider,
+            model,
+            None,
+        )
+    }
+
+    pub fn catalog_view(&self, provider: crate::provider::ProviderId) -> Result<crate::catalog::CatalogView, Error> {
+        self.0
+            .catalogs
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|c| c.view(provider))
+            .ok_or_else(|| Error::Session("模型目录不可用".into()))
+    }
+
+    pub fn refresh_catalog(&self, provider: crate::provider::ProviderId) -> Result<crate::catalog::CatalogView, Error> {
+        // Keep the cached view readable during network I/O and serialize cache replacements.
+        let _refresh = self.0.catalog_refresh.lock().unwrap();
+        let mut copy = self.catalogs().ok_or_else(|| Error::Session("模型目录不可用".into()))?;
+        copy.refresh(provider);
+        let mut catalogs = self.0.catalogs.write().unwrap();
+        let catalogs = catalogs.as_mut().unwrap();
+        catalogs.replace_provider(copy, provider);
+        let settings = self.0.settings.lock().unwrap();
+        *self.0.presets.write().unwrap() = settings.resolve_presets(catalogs);
+        Ok(catalogs.view(provider))
+    }
+
+    pub fn reload_presets(&self) -> Result<(), Error> {
+        let path = self
+            .home()
+            .ok_or_else(|| Error::Session("未指定实例工作区".into()))?
+            .join("settings.toml");
+        let catalogs = self.0.catalogs.read().unwrap();
+        let catalogs = catalogs.as_ref().ok_or_else(|| Error::Session("模型目录不可用".into()))?;
+        let mut settings = self.0.settings.lock().unwrap();
+        let loaded = read_settings(&path)?;
+        let resolved = loaded.resolve_presets(catalogs);
+        settings.presets = loaded.presets;
+        settings.default_preset = loaded.default_preset;
+        *self.0.presets.write().unwrap() = resolved;
+        Ok(())
     }
 
     pub fn resolve_home(path: Option<PathBuf>) -> Result<PathBuf, Error> {
@@ -151,17 +233,7 @@ impl Shiomi {
     pub fn open(home: PathBuf, tools: Vec<RegisteredTool>) -> Result<Self, Error> {
         let home = std::path::absolute(home)?;
         let path = home.join("settings.toml");
-        let settings = match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| {
-                // The source line and deserializer message may contain a literal API key.
-                let line = e
-                    .span()
-                    .map_or(1, |r| text.as_bytes()[..r.start].iter().filter(|&&c| c == b'\n').count() + 1);
-                Error::Session(format!("{} 第 {line} 行配置无效", path.display()))
-            })?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => return Err(e.into()),
-        };
+        let settings = read_settings(&path)?;
         for (i, tool) in tools.iter().enumerate() {
             if tools[..i].iter().any(|other| other.spec.name == tool.spec.name) {
                 return Err(Error::Session(format!("工具重名: {}", tool.spec.name)));

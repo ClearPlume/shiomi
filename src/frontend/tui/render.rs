@@ -12,7 +12,7 @@ impl<F: Fly> Tui<F> {
         let [title_area, chat_area, input_area, status_area] = frame.area().layout(&Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),
-            Constraint::Length(7),
+            Constraint::Length(if self.command.is_some() { 8 } else { 7 }),
             Constraint::Length(1),
         ]));
         if self.chat_area != chat_area {
@@ -30,6 +30,8 @@ impl<F: Fly> Tui<F> {
             self.render_tools(frame, chat_area.union(input_area));
         } else if let Mode::System(page) = &mut self.mode {
             page.render(frame, chat_area.union(input_area), self.hint.as_ref().map(|h| h.0.as_str()));
+        } else if matches!(self.mode, Mode::Model(_) | Mode::Preset(_)) {
+            self.render_selection(frame, chat_area.union(input_area));
         } else if let Mode::Think(index) = self.mode {
             let lines: Vec<_> = super::THINK
                 .iter()
@@ -205,20 +207,28 @@ impl<F: Fly> Tui<F> {
             Mode::Tools => "Esc 返回 · ↑↓ 选择 · e 启用/禁用 · g 全局策略 · s 会话策略",
             Mode::Approve => "1 允许 2 拒绝 0 清除 n 附言 p 会话策略 Enter 提交 Ctrl+G 中止",
             Mode::Note(_) => "Enter 保存附言 · Esc 取消 · Shift+Enter 换行 · Ctrl+G 中止",
-            Mode::Insert if self.command.as_deref().is_some_and(super::think_args) => {
+            Mode::Model(_) | Mode::Preset(_) => "",
+            Mode::Insert
+                if self
+                    .command
+                    .as_deref()
+                    .and_then(super::command_args)
+                    .is_some_and(|(name, _)| name == "/think") =>
+            {
                 "default / none / low / medium / max · Enter 确认 · Esc 取消"
             }
+            Mode::Insert if self.command.as_deref().and_then(super::command_args).is_some() => "Enter 选择预设 · Esc 取消",
             Mode::Insert if self.command.is_some() => "↑↓ 选择 · Enter/Tab 打开 · Esc 取消",
             Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools · /system",
             Mode::Select if self.session.busy() => "Ctrl+G 中止 · e 环境 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
             _ if self.session.read_only() => "Read only · Esc: select · e: environment · Space: expand · q: quit",
-            Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · /tools · /system",
+            Mode::Insert => "Esc 选择 · Enter 发送 · Shift+Enter 换行 · / 命令",
             Mode::Select => "i 输入 · Enter 编辑 · r 重试 · e 环境 · Space 展开 · ↑↓ 选择 · Ctrl+↑↓ 滚动 · q 退出",
             Mode::Edit(..) => "Esc: [Cancel] · Enter: save · Shift-Enter: newline",
         };
 
         let statistics = match self.mode {
-            Mode::Think(_) | Mode::System(_) | Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
+            Mode::Think(_) | Mode::Model(_) | Mode::Preset(_) | Mode::System(_) | Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
             Mode::Insert => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
             Mode::Select => Line::from(format!("{} / {messages}", if messages == 0 { 0 } else { self.selected + 1 },)).gray(),
             Mode::Edit(..) => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
