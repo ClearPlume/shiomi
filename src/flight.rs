@@ -4,6 +4,8 @@ use crate::app::{
     approval::{Batch, Review},
 };
 
+use crate::catalog::Model;
+use crate::engine::Engine;
 use crate::error::Error;
 use crate::flight::response::{Delta, Response};
 use crate::program::content::Content;
@@ -12,7 +14,6 @@ use crate::program::launch::{Burn, Landing, Launch};
 use crate::program::{Binding, Program};
 use crate::protocol::stream::StreamBody;
 use crate::protocol::{Protocol, Serves, StopReason, json};
-use crate::provider::ModelFor;
 use crate::request::Reasoning;
 use crate::tool::{Outcome, ToolResult, Verdict};
 use chrono::Local;
@@ -26,23 +27,14 @@ pub trait Pilot {
     fn aborted(&self) -> bool;
 }
 
-pub struct Craft<P, V, M> {
-    _protocol: P,
-    provider: V,
-    model: M,
-    reasoning: Reasoning,
+pub struct Craft {
+    engine: Engine,
     app: Shiomi,
 }
 
-impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
-    pub fn new(protocol: P, provider: V, model: M, reasoning: Reasoning, app: Shiomi) -> Self {
-        Self {
-            provider,
-            model,
-            reasoning,
-            app,
-            _protocol: protocol,
-        }
+impl Craft {
+    pub fn new(engine: Engine, app: Shiomi) -> Self {
+        Self { engine, app }
     }
 
     pub fn app(&self) -> &Shiomi {
@@ -50,84 +42,125 @@ impl<P: Protocol, V: Serves<P>, M: ModelFor<V>> Craft<P, V, M> {
     }
 
     pub fn binding(&self) -> Binding {
-        Binding {
-            provider: V::NAME.to_string(),
-            protocol: P::NAME.to_string(),
-            model: self.model.name().to_string(),
-        }
+        self.engine.binding()
     }
 
-    pub fn fly(&self, program: &Program, directive: String, environment: Environment, pilot: &impl Pilot) -> Result<Launch, Error> {
-        let _active = self.app.running();
-        let model_name = self.model.name();
-        let url = V::url(model_name);
-        let headers = self.provider.headers()?;
+    pub fn fly(
+        &self,
+        program: &Program,
+        directive: String,
+        environment: Environment,
+        reasoning: Reasoning,
+        pilot: &impl Pilot,
+    ) -> Result<Launch, Error> {
+        let flight = Flight {
+            app: &self.app,
+            program,
+            directive,
+            environment,
+            reasoning,
+            pilot,
+        };
+        match &self.engine {
+            Engine::DeepSeekMessages(p, m) => flight.fly(p, m),
+            Engine::DeepSeekChat(p, m) => flight.fly(p, m),
+            Engine::AnthropicMessages(p, m) => flight.fly(p, m),
+            Engine::GoogleGenerate(p, m) => flight.fly(p, m),
+            Engine::OpenAIChat(p, m) => flight.fly(p, m),
+            Engine::OpenRouterChat(p, m) => flight.fly(p, m),
+            Engine::XAIChat(p, m) => flight.fly(p, m),
+            Engine::XiaomiMessages(p, m) => flight.fly(p, m),
+            Engine::XiaomiChat(p, m) => flight.fly(p, m),
+        }
+    }
+}
 
+/// Inputs captured for one Launch, shared by all protocol implementations.
+pub struct Flight<'a, T> {
+    pub app: &'a Shiomi,
+    pub program: &'a Program,
+    pub directive: String,
+    pub environment: Environment,
+    pub reasoning: Reasoning,
+    pub pilot: &'a T,
+}
+
+impl<T: Pilot> Flight<'_, T> {
+    pub fn fly<P: Protocol, V: Serves<P>>(self, _: &P, model: &Model<V>) -> Result<Launch, Error> {
+        let Self {
+            app,
+            program,
+            directive,
+            environment,
+            reasoning,
+            pilot,
+        } = self;
+        let _active = app.running();
+        let url = model.provider().url(model.id());
+        let headers = model.provider().headers()?;
         let launch = Launch {
             environment,
-            model: model_name.to_string(),
+            model: model.id().to_string(),
+            reasoning,
             directive,
             launched: Local::now(),
             trajectory: Vec::new(),
             landing: None,
         };
 
-        let briefing = match self.app.briefing() {
+        let briefing = match app.briefing() {
             Ok(briefing) => briefing,
             Err(error) => return launch.fail(error),
         };
-        run_launch(&self.app, launch, pilot, |turn| self.burn(program, turn, &briefing, &url, &headers))
+        run_launch(app, launch, pilot, |turn| {
+            burn::<P, V>(app, model, program, turn, &briefing, &url, &headers)
+        })
+    }
+}
+
+fn burn<P: Protocol, V: Serves<P>>(
+    app: &Shiomi,
+    model: &Model<V>,
+    program: &Program,
+    launch: &Launch,
+    briefing: &str,
+    url: &str,
+    headers: &[(&'static str, HeaderValue)],
+) -> Result<Response<P>, Error> {
+    log::trace!("{headers:?}");
+
+    let model_name = launch.model.as_str();
+
+    let reasoning = V::reasoning(model, launch.reasoning);
+    let request = P::request(model_name, reasoning, briefing, &app.specs(), program.launches.iter().chain(once(launch)));
+
+    log::debug!("request sent: {} with {}", V::NAME, model_name);
+
+    let body = json::to_string(&request)?;
+    log::trace!("{body}");
+
+    let mut req = ureq::post(url).config().http_status_as_error(false).build();
+
+    for (key, value) in headers {
+        req = req.header(*key, value);
     }
 
-    fn burn(
-        &self,
-        program: &Program,
-        launch: &Launch,
-        briefing: &str,
-        url: &str,
-        headers: &[(&'static str, HeaderValue)],
-    ) -> Result<Response<P>, Error> {
-        log::trace!("{headers:?}");
+    let response = req.header("content-type", "application/json").send(body)?;
 
-        let model_name = launch.model.as_str();
-
-        let reasoning = V::reasoning(self.reasoning);
-        let request = P::request(
-            model_name,
-            reasoning,
-            briefing,
-            &self.app.specs(),
-            program.launches.iter().chain(once(launch)),
-        );
-
-        log::debug!("request sent: {} with {}", V::NAME, model_name);
-
-        let body = json::to_string(&request)?;
-        log::trace!("{body}");
-
-        let mut req = ureq::post(url).config().http_status_as_error(false).build();
-
-        for (key, value) in headers {
-            req = req.header(*key, value);
-        }
-
-        let response = req.header("content-type", "application/json").send(body)?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.into_body().read_to_string()?;
-            return Err(Error::Api {
-                status: status.as_u16(),
-                body,
-            });
-        }
-
-        log::debug!("response: {}", status);
-        log::trace!("{:#?}", response.headers());
-        log::trace!("{:#?}", response.body());
-
-        Ok(Response::new(StreamBody::new(BufReader::new(response.into_body().into_reader()))))
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.into_body().read_to_string()?;
+        return Err(Error::Api {
+            status: status.as_u16(),
+            body,
+        });
     }
+
+    log::debug!("response: {}", status);
+    log::trace!("{:#?}", response.headers());
+    log::trace!("{:#?}", response.body());
+
+    Ok(Response::new(StreamBody::new(BufReader::new(response.into_body().into_reader()))))
 }
 
 pub const MAX_BURNS: usize = 20;

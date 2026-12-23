@@ -1,11 +1,11 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::Gemini;
 use crate::protocol::generate_content::GenerateContent;
 use crate::protocol::generate_content::request::ThinkingField;
 use crate::protocol::interaction::Interaction;
 use crate::protocol::{ReasoningPlaceholder, Serves};
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
+use crate::request::Reasoning;
 use ureq::http::HeaderValue;
 
 #[derive(Clone, Default)]
@@ -64,7 +64,11 @@ fn load_models(url: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
 impl Serves<GenerateContent> for Google {
     type Reasoning = ThinkingField;
 
-    fn url(model: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, model: &str) -> String {
         let model = model.strip_prefix("models/").unwrap_or(model);
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse")
     }
@@ -77,29 +81,23 @@ impl Serves<GenerateContent> for Google {
 impl Serves<Interaction> for Google {
     type Reasoning = ReasoningPlaceholder;
 
-    fn url(_: &str) -> String {
-        "https://generativelanguage.googleapis.com/v1beta/interactions".to_string()
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
     }
-}
 
-impl ModelFor<Google> for Gemini {
-    fn name(&self) -> &'static str {
-        match self {
-            Gemini::FlashLite => "gemini-3.5-flash-lite",
-            Gemini::Flash => "gemini-3.8-flash",
-            Gemini::Pro => "gemini-3.1-pro-preview",
-        }
+    fn url(&self, _: &str) -> String {
+        "https://generativelanguage.googleapis.com/v1beta/interactions".to_string()
     }
 }
 
 #[test]
 fn generate_url_accepts_catalog_resource_names() {
-    let url = <Google as Serves<GenerateContent>>::url("models/example");
+    let url = <Google as Serves<GenerateContent>>::url(&Google::default(), "models/example");
     assert_eq!(
         url,
         "https://generativelanguage.googleapis.com/v1beta/models/example:streamGenerateContent?alt=sse"
     );
-    assert_eq!(url, <Google as Serves<GenerateContent>>::url("example"));
+    assert_eq!(url, <Google as Serves<GenerateContent>>::url(&Google::default(), "example"));
 }
 
 #[test]

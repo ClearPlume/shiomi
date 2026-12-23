@@ -80,6 +80,7 @@ impl Pilot for Recorder {
 
 fn launch() -> Launch {
     Launch {
+        reasoning: Default::default(),
         environment: Environment {
             home: std::env::temp_dir(),
             cwd: std::env::temp_dir(),

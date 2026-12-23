@@ -1,37 +1,91 @@
 use super::*;
-use shiomi::flight::Craft;
-use shiomi::model::{DeepSeek, Gemini};
+use shiomi::app::Shiomi;
+use shiomi::catalog::{Catalog, CatalogProvider, Model, ModelInfo, ProviderId};
 use shiomi::protocol::{Protocol, Serves, chat_completions::ChatCompletions, generate_content::GenerateContent, messages::Messages};
-use shiomi::provider::{ModelFor, Provider, deepseek::DS, google::Google};
+use shiomi::provider::{Provider, deepseek::DS, google::Google};
 use shiomi::request::Reasoning;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::sync::OnceLock;
 use std::thread;
 
-static ENDPOINT: OnceLock<SocketAddr> = OnceLock::new();
-
-// Use the real model names and reasoning serializers, but no credentials or remote endpoint.
-struct LocalProvider<V>(V);
-impl<V> Provider for LocalProvider<V> {
+#[derive(Clone)]
+struct Local(SocketAddr, &'static str);
+impl Provider for Local {
     const NAME: &'static str = "local";
-    fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
-        unreachable!("conversation tests do not refresh catalogs")
+    fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        Ok(vec![ModelInfo {
+            id: self.1.into(),
+            name: None,
+            description: None,
+            created_at: None,
+        }])
     }
     fn key(&self) -> Result<&str, Error> {
         Ok("local")
     }
 }
-impl<P: Protocol, V: Serves<P>> Serves<P> for LocalProvider<V> {
-    type Reasoning = V::Reasoning;
-    fn url(_: &str) -> String {
-        format!("http://{}/", ENDPOINT.get().unwrap())
+impl CatalogProvider for Local {
+    const ID: ProviderId = ProviderId::DeepSeek;
+}
+
+macro_rules! loopback {
+    ($protocol:ty, $provider:ty) => {
+        impl Serves<$protocol> for Local {
+            type Reasoning = <$provider as Serves<$protocol>>::Reasoning;
+            fn reasoning(_: &Model<Self>, value: Reasoning) -> Self::Reasoning {
+                value.into()
+            }
+            fn url(&self, _: &str) -> String {
+                format!("http://{}/", self.0)
+            }
+        }
+    };
+}
+loopback!(Messages, DS);
+loopback!(ChatCompletions, DS);
+loopback!(GenerateContent, Google);
+
+pub(in crate::frontend) struct Loopback<P>(Shiomi, P, Model<Local>);
+impl<P: Protocol> Loopback<P> {
+    pub(in crate::frontend) fn new(app: Shiomi, protocol: P, address: SocketAddr, id: &'static str) -> Self {
+        let dir = std::env::temp_dir().join(format!("shiomi-loopback-{}-{}", std::process::id(), address.port()));
+        std::fs::create_dir(&dir).unwrap();
+        let model = Catalog::load(&dir, Local(address, id)).resolve(id).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        Self(app, protocol, model)
+    }
+    fn binding(&self) -> Binding {
+        Binding {
+            provider: Local::NAME.into(),
+            protocol: P::NAME.into(),
+            model: self.2.id().into(),
+        }
     }
 }
-struct LocalModel<M>(M);
-impl<V: Provider, M: ModelFor<V>> ModelFor<LocalProvider<V>> for LocalModel<M> {
-    fn name(&self) -> &'static str {
-        self.0.name()
+impl<P: Protocol + Send + Sync + 'static> Fly for Loopback<P>
+where
+    Local: Serves<P>,
+{
+    fn app(&self) -> Shiomi {
+        self.0.clone()
+    }
+    fn fly<T: Pilot>(
+        &self,
+        program: &Program,
+        directive: String,
+        environment: Environment,
+        reasoning: Reasoning,
+        pilot: &T,
+    ) -> Result<Launch, Error> {
+        shiomi::flight::Flight {
+            app: &self.0,
+            program,
+            directive,
+            environment,
+            reasoning,
+            pilot,
+        }
+        .fly(&self.1, &self.2)
     }
 }
 
@@ -67,11 +121,10 @@ fn reply_with(listener: &TcpListener, respond: impl FnOnce(&Value) -> String) ->
     request
 }
 
-fn exchange<P, V, M>(listener: &TcpListener, protocol: P, provider: V, model: M, sse: &'static str) -> Value
+fn exchange<P>(listener: &TcpListener, protocol: P, model: &'static str, sse: &'static str) -> Value
 where
     P: Protocol + Send + Sync + 'static,
-    V: Serves<P> + Send + Sync + 'static,
-    M: ModelFor<V> + Send + Sync + 'static,
+    Local: Serves<P>,
 {
     let home = test_app().home().unwrap().to_owned();
     let dir = home.join("system");
@@ -82,9 +135,10 @@ where
     let app = test_app();
     let server = listener.try_clone().unwrap();
     let worker = thread::spawn(move || std::array::from_fn::<_, 6, _>(|_| reply(&server, sse)));
-    let craft = Craft::new(protocol, LocalProvider(provider), LocalModel(model), Reasoning::Low, app.clone());
+    let craft = Loopback::new(app.clone(), protocol, listener.local_addr().unwrap(), model);
     let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
 
+    session.set_reasoning(Reasoning::Low).unwrap();
     session.send("问题".into(), None).unwrap();
     let mut visible = String::new();
     while session.busy() {
@@ -143,11 +197,24 @@ where
     send(&mut session, "重发", None);
     assert!(matches!(&session.program().launches[1].landing, Some((Landing::Failed(e), _)) if e.contains("extra.md")));
     std::fs::write(dir.join("extra.md"), "补充").unwrap();
+    assert_eq!(session.program().launches[1].reasoning, Reasoning::Low);
+    session.set_reasoning(Reasoning::Max).unwrap();
     send(&mut session, "重发", Some(1));
+    assert_eq!(session.program().launches[1].reasoning, Reasoning::Max);
+    session.set_reasoning(Reasoning::None).unwrap();
     app.set_system_files(vec![]).unwrap();
     session.set_cwd(&a.home).unwrap();
     send(&mut session, "编辑", Some(1));
     let [initial, next, _, fourth, retry, edited] = worker.join().unwrap();
+    assert_eq!(session.program().launches[0].reasoning, Reasoning::Low);
+    assert_eq!(session.program().launches[1].reasoning, Reasoning::None);
+    if retry.get("contents").is_some() {
+        assert_eq!(retry["generationConfig"]["thinkingConfig"]["thinkingLevel"], "HIGH");
+        assert_eq!(edited["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MINIMAL");
+    } else {
+        assert!(retry["reasoning_effort"] == "max" || retry["output_config"]["effort"] == "max");
+        assert_eq!(edited["thinking"]["type"], "disabled");
+    }
     let users = |body: &Value| {
         body["messages"]
             .as_array()
@@ -189,12 +256,10 @@ where
 #[test]
 fn edited_history_round_trips_through_all_text_protocols() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    ENDPOINT.set(listener.local_addr().unwrap()).unwrap();
     let messages = exchange(
         &listener,
         Messages,
-        DS::default(),
-        DeepSeek::Flash,
+        "deepseek-flash",
         r#"data: {"type":"message_start","message":{"model":"served"}}
 
 data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"思考"}}
@@ -210,15 +275,14 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
     let context = test_app().environment().unwrap().context_after(None).unwrap();
     let history = json!([{"role":"user","content":context},{"role":"user","content":"问题"},{"role":"assistant","content":"修订"},{"role":"user","content":"继续"}]);
     assert_eq!(messages["system"], "规则");
-    assert_eq!(messages["model"], "deepseek-v4-flash");
+    assert_eq!(messages["model"], "deepseek-flash");
     assert_eq!(messages["messages"], history);
     assert_eq!(messages["stream"], true);
     assert_eq!(messages["thinking"]["type"], "enabled");
     let chat = exchange(
         &listener,
         ChatCompletions,
-        DS::default(),
-        DeepSeek::Flash,
+        "deepseek-flash",
         r#"data: {"model":"served","choices":[{"delta":{"reasoning":"思","content":""}}]}
 
 data: {"choices":[{"delta":{"reasoning":"考","content":"答"}}]}
@@ -236,8 +300,7 @@ data: [DONE]
     let google = exchange(
         &listener,
         GenerateContent,
-        Google::default(),
-        Gemini::Flash,
+        "models/gemini-3.8-flash",
         r#"data: {"modelVersion":"served","candidates":[{"content":{"parts":[{"thought":true,"text":"思考"},{"text":"答"}]}}]}
 
 data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"}]}
@@ -266,19 +329,17 @@ fn one_shot_messages_with_piped_input() {
     use std::process::{Command, Stdio};
     const PORT: &str = "SHIOMI_TEST_LOOPBACK_PORT";
     if let Ok(port) = std::env::var(PORT) {
-        ENDPOINT.set(SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()))).unwrap();
+        let address = SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>().unwrap()));
         use clap::Parser;
         let home = std::env::var("SHIOMI_TEST_HOME").unwrap();
         let cli = crate::Cli::try_parse_from(["shiomi", "one-shot", "--home", &home, "--cwd", "."]).unwrap();
-        let result = crate::session(
+        let craft = Loopback::new(
             Shiomi::open(Shiomi::resolve_home(cli.home).unwrap(), shiomi::tool::builtins()).unwrap(),
             Messages,
-            LocalProvider(DS::default()),
-            LocalModel(DeepSeek::Flash),
-            Reasoning::Low,
-            cli.cwd,
-        )
-        .and_then(|session| crate::OneShot::new(session).run());
+            address,
+            "deepseek-flash",
+        );
+        let result = crate::session(craft.binding(), craft, Reasoning::Low, cli.cwd).and_then(|session| crate::OneShot::new(session).run());
         if let Err(error) = result {
             eprintln!("Error: {error}");
             std::process::exit(1);
@@ -378,28 +439,6 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors() {
     use shiomi::app::{Shiomi, approval::Choice};
     use std::fs;
-    static FILES: OnceLock<SocketAddr> = OnceLock::new();
-    struct Local;
-    impl Provider for Local {
-        const NAME: &'static str = "files";
-        fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
-            unreachable!("conversation tests do not refresh catalogs")
-        }
-        fn key(&self) -> Result<&str, Error> {
-            Ok("local")
-        }
-    }
-    impl Serves<Messages> for Local {
-        type Reasoning = <DS as Serves<Messages>>::Reasoning;
-        fn url(_: &str) -> String {
-            format!("http://{}/", FILES.get().unwrap())
-        }
-    }
-    impl ModelFor<Local> for Local {
-        fn name(&self) -> &'static str {
-            "local"
-        }
-    }
     fn call(name: &str, args: Value) -> String {
         [
             json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"检查"}}),
@@ -414,7 +453,7 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     }
     const END: &str = "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"完成\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    FILES.set(listener.local_addr().unwrap()).unwrap();
+    let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
         [
             reply(&listener, &call("get_time", json!({}))),
@@ -443,7 +482,7 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     fs::write(cwd.join("src/z"), "z").unwrap();
     fs::write(home.join("test.txt"), "home").unwrap();
     let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
-    let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app);
+    let craft = Loopback::new(app, Messages, address, "local");
     let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
     session.set_cwd(&cwd).unwrap();
     session.interactive = true;
@@ -512,40 +551,22 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
 #[test]
 fn parallel_calls_round_trip_after_edit() {
     use shiomi::app::{Shiomi, approval::Choice};
-    static ADDRESS: OnceLock<SocketAddr> = OnceLock::new();
-    struct Local;
-    impl Provider for Local {
-        const NAME: &'static str = "calls";
-        fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
-            unreachable!("conversation tests do not refresh catalogs")
-        }
-        fn key(&self) -> Result<&str, Error> {
-            Ok("local")
-        }
-    }
-    impl<P: Protocol> Serves<P> for Local {
-        type Reasoning = shiomi::protocol::ReasoningPlaceholder;
-        fn url(_: &str) -> String {
-            format!("http://{}/", ADDRESS.get().unwrap())
-        }
-    }
-    impl ModelFor<Local> for Local {
-        fn name(&self) -> &'static str {
-            "local"
-        }
-    }
-
-    fn run<P: Protocol + Send + Sync + 'static>(listener: &TcpListener, protocol: P, calls: &'static str, end: &'static str) -> [Value; 3] {
+    fn run<P: Protocol + Send + Sync + 'static>(listener: &TcpListener, protocol: P, calls: &'static str, end: &'static str) -> [Value; 3]
+    where
+        Local: Serves<P>,
+    {
         let server = listener.try_clone().unwrap();
         let worker = thread::spawn(move || [reply(&server, calls), reply(&server, end), reply(&server, end)]);
         let home = std::env::temp_dir().join(format!("shiomi-{}-calls-{}", P::NAME, std::process::id()));
         std::fs::create_dir(&home).unwrap();
         let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
         let specs = app.specs();
-        let craft = Craft::new(protocol, Local, Local, Reasoning::Low, app);
+        let craft = Loopback::new(app, protocol, listener.local_addr().unwrap(), "local");
         let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
         session.interactive = true;
+        session.set_reasoning(Reasoning::Medium).unwrap();
         session.send("两次".into(), None).unwrap();
+        assert!(session.set_reasoning(Reasoning::Max).is_err());
         let mut visible = Vec::new();
         let mut args = std::collections::BTreeMap::<usize, String>::new();
         while session.busy() {
@@ -566,6 +587,7 @@ fn parallel_calls_round_trip_after_edit() {
             panic!("{e}");
         }
         assert_eq!(launch.trajectory.len(), 2);
+        assert_eq!(launch.reasoning, Reasoning::Medium);
         let burn = &launch.trajectory[0];
         assert_eq!(visible.len(), 2);
         assert_ne!(visible[0].1, visible[1].1);
@@ -595,11 +617,17 @@ fn parallel_calls_round_trip_after_edit() {
         }
         std::fs::remove_dir_all(home).unwrap();
         let requests = worker.join().unwrap();
+        for body in &requests[..2] {
+            if body.get("contents").is_some() {
+                assert_eq!(body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MEDIUM");
+            } else {
+                assert_eq!(body["reasoning_effort"], "high");
+            }
+        }
         assert!(!requests[2].to_string().contains("完成"));
         requests
     }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    ADDRESS.set(listener.local_addr().unwrap()).unwrap();
     let [first, next, edited] = run(
         &listener,
         ChatCompletions,

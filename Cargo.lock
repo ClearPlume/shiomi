@@ -2112,7 +2112,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "strum",
  "thiserror 2.0.20",
  "toml",
  "ureq",

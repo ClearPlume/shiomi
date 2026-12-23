@@ -32,6 +32,7 @@ impl Environment {
 pub struct Launch {
     pub environment: Environment,
     pub model: String,
+    pub reasoning: crate::request::Reasoning,
     pub directive: String,
     pub launched: DateTime<Local>,
     pub trajectory: Vec<Burn>,

@@ -179,7 +179,8 @@ pub struct Request<R> {
 
 #[derive(Serialize)]
 pub struct ReasoningField {
-    reasoning: ReasoningConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ReasoningConfig>,
 }
 
 #[derive(Serialize)]
@@ -190,15 +191,15 @@ pub struct ReasoningConfig {
 // noinspection DuplicatedCode
 impl From<Reasoning> for ReasoningField {
     fn from(reasoning: Reasoning) -> Self {
+        let effort = match reasoning {
+            Reasoning::Default => return Self { reasoning: None },
+            Reasoning::Max => ReasoningEffort::Xhigh,
+            Reasoning::Medium => ReasoningEffort::Medium,
+            Reasoning::Low => ReasoningEffort::Low,
+            Reasoning::None => ReasoningEffort::None,
+        };
         Self {
-            reasoning: ReasoningConfig {
-                effort: match reasoning {
-                    Reasoning::Max => ReasoningEffort::Xhigh,
-                    Reasoning::Medium => ReasoningEffort::Medium,
-                    Reasoning::Low => ReasoningEffort::Low,
-                    Reasoning::None => ReasoningEffort::None,
-                },
-            },
+            reasoning: Some(ReasoningConfig { effort }),
         }
     }
 }

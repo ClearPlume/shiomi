@@ -82,10 +82,6 @@ pub(crate) fn sensitive(value: &str) -> Result<ureq::http::HeaderValue, Error> {
     Ok(header)
 }
 
-pub trait ModelFor<P: Provider> {
-    fn name(&self) -> &'static str;
-}
-
 #[test]
 fn credentials_resolve_once_without_fallback_or_interpolation() {
     let read = |value| {

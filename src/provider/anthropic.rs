@@ -1,9 +1,8 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::Claude;
 use crate::protocol::Serves;
 use crate::protocol::messages::Messages;
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
 use crate::request::Reasoning;
 use serde::Serialize;
 
@@ -73,25 +72,19 @@ fn load_models(url: &str, key: &str) -> Result<Vec<ModelInfo>, Error> {
 impl Serves<Messages> for Anthropic {
     type Reasoning = ThinkingField;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.anthropic.com/v1/messages".to_string()
     }
 }
 
-impl ModelFor<Anthropic> for Claude {
-    fn name(&self) -> &'static str {
-        match self {
-            Claude::Haiku => "claude-haiku-4-5",
-            Claude::Sonnet => "claude-sonnet-5",
-            Claude::Opus => "claude-opus-5",
-            Claude::Fable => "claude-fable-5-1",
-        }
-    }
-}
-
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct ThinkingField {
-    thinking: ThinkingConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<ThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_config: Option<OutputConfig>,
 }
@@ -120,26 +113,27 @@ enum ReasoningEffort {
 impl From<Reasoning> for ThinkingField {
     fn from(reasoning: Reasoning) -> Self {
         match reasoning {
+            Reasoning::Default => Self::default(),
             Reasoning::Max => Self {
-                thinking: ThinkingConfig { r#type: "adaptive" },
+                thinking: Some(ThinkingConfig { r#type: "adaptive" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::Max,
                 }),
             },
             Reasoning::Medium => Self {
-                thinking: ThinkingConfig { r#type: "adaptive" },
+                thinking: Some(ThinkingConfig { r#type: "adaptive" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::High,
                 }),
             },
             Reasoning::Low => Self {
-                thinking: ThinkingConfig { r#type: "adaptive" },
+                thinking: Some(ThinkingConfig { r#type: "adaptive" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::Low,
                 }),
             },
             Reasoning::None => Self {
-                thinking: ThinkingConfig { r#type: "disabled" },
+                thinking: Some(ThinkingConfig { r#type: "disabled" }),
                 output_config: None,
             },
         }

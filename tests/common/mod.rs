@@ -1,9 +1,9 @@
 use shiomi::app::approval::Batch;
+use shiomi::catalog::{Catalog, CatalogProvider, Model};
+use shiomi::engine::Engine;
 use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot, response::Delta};
 use shiomi::program::launch::Landing;
-use shiomi::protocol::{Protocol, Serves};
-use shiomi::provider::ModelFor;
 use shiomi::request::Reasoning;
 use shiomi::tool::Verdict;
 use std::cell::RefCell;
@@ -23,20 +23,30 @@ impl Pilot for Recorder {
     }
 }
 
-pub fn ask<P: Protocol, V: Serves<P> + shiomi::catalog::CatalogProvider, M: ModelFor<V>>(
-    protocol: P,
+pub fn ask<V: CatalogProvider>(
+    engine: impl FnOnce(Model<V>) -> Engine,
     provider: fn(shiomi::provider::Credentials) -> V,
-    model: M,
+    model: &str,
     reasoning: Reasoning,
     question: &str,
 ) -> Vec<Delta> {
     shiomi::load_env().unwrap();
     let home = shiomi::app::Shiomi::resolve_home(None).unwrap();
     let app = shiomi::app::Shiomi::open(home, vec![]).unwrap();
-    let craft = Craft::new(protocol, app.provider(provider), model, reasoning, app);
+    // Parallel tests for one provider must not compete for the instance cache.
+    let dir = std::env::temp_dir().join(format!("shiomi-provider-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir(&dir).unwrap();
+    let catalog = Catalog::load(&dir, app.provider(provider));
+    std::fs::remove_dir_all(dir).unwrap();
+    let model = catalog
+        .resolve(model)
+        .unwrap_or_else(|| panic!("{} missing {model}: {:?}", V::NAME, catalog.error()));
+    let craft = Craft::new(engine(model), app);
     let program = shiomi::program::Program::new(craft.binding());
     let pilot = Recorder::default();
-    let launch = craft.fly(&program, question.into(), craft.app().environment().unwrap(), &pilot).unwrap();
+    let launch = craft
+        .fly(&program, question.into(), craft.app().environment().unwrap(), reasoning, &pilot)
+        .unwrap();
     if let Some((Landing::Failed(reason), _)) = &launch.landing {
         panic!("{reason}");
     }

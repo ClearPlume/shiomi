@@ -27,10 +27,18 @@ impl Fly for Mock {
     fn app(&self) -> shiomi::app::Shiomi {
         self.1.clone()
     }
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error> {
+    fn fly<T: Pilot>(
+        &self,
+        program: &Program,
+        directive: String,
+        environment: Environment,
+        reasoning: shiomi::request::Reasoning,
+        pilot: &T,
+    ) -> Result<Launch, Error> {
         self.0.send((json!(program.launches), directive.clone())).unwrap();
         let mut launch = launch(&directive);
         launch.environment = environment;
+        launch.reasoning = reasoning;
         match directive.as_str() {
             "ground" => return Err(Error::Protocol("grounded".into())),
             "fail" | "abort" => {
@@ -63,6 +71,7 @@ impl Fly for Mock {
 
 fn launch(directive: &str) -> Launch {
     Launch {
+        reasoning: Default::default(),
         environment: test_app().environment().unwrap(),
         model: "requested".into(),
         directive: directive.into(),
@@ -94,8 +103,12 @@ pub(super) fn program() -> Program {
 }
 
 pub(super) fn session(opened: Opened) -> (Session<Mock>, Receiver<(Value, String)>) {
+    session_with_app(opened, test_app())
+}
+
+pub(super) fn session_with_app(opened: Opened, app: shiomi::app::Shiomi) -> (Session<Mock>, Receiver<(Value, String)>) {
     let (tx, rx) = mpsc::channel();
-    (Session::open(opened, Mock(tx, test_app())).unwrap(), rx)
+    (Session::open(opened, Mock(tx, app)).unwrap(), rx)
 }
 
 fn finish(s: &mut Session<Mock>) {
@@ -320,7 +333,14 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
         fn app(&self) -> Shiomi {
             test_app()
         }
-        fn fly<T: Pilot>(&self, _: &Program, directive: String, _environment: Environment, pilot: &T) -> Result<Launch, Error> {
+        fn fly<T: Pilot>(
+            &self,
+            _: &Program,
+            directive: String,
+            _environment: Environment,
+            _reasoning: shiomi::request::Reasoning,
+            pilot: &T,
+        ) -> Result<Launch, Error> {
             let item = Review {
                 call: ToolCall {
                     identity: "a".into(),

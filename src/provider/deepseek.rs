@@ -1,11 +1,10 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::DeepSeek;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::messages::Messages;
 use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
 use crate::request::Reasoning;
 use serde::Serialize;
 
@@ -27,7 +26,11 @@ impl Provider for DS {
 impl Serves<ChatCompletions> for DS {
     type Reasoning = ThinkingWithEffort;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.deepseek.com/chat/completions".to_string()
     }
 }
@@ -35,7 +38,11 @@ impl Serves<ChatCompletions> for DS {
 impl Serves<Responses> for DS {
     type Reasoning = ReasoningPlaceholder;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.deepseek.com/responses".to_string()
     }
 }
@@ -43,30 +50,27 @@ impl Serves<Responses> for DS {
 impl Serves<Messages> for DS {
     type Reasoning = ThinkingWithOutputConfig;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.deepseek.com/anthropic/messages".to_string()
     }
 }
 
-impl ModelFor<DS> for DeepSeek {
-    fn name(&self) -> &'static str {
-        match self {
-            DeepSeek::Flash => "deepseek-v4-flash",
-            DeepSeek::Pro => "deepseek-v4-pro",
-        }
-    }
-}
-
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct ThinkingWithEffort {
-    thinking: ThinkingConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<ThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<ReasoningEffort>,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct ThinkingWithOutputConfig {
-    thinking: ThinkingConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<ThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_config: Option<OutputConfig>,
 }
@@ -93,20 +97,21 @@ enum ReasoningEffort {
 impl From<Reasoning> for ThinkingWithEffort {
     fn from(reasoning: Reasoning) -> Self {
         match reasoning {
+            Reasoning::Default => Self::default(),
             Reasoning::Max => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 reasoning_effort: Some(ReasoningEffort::Max),
             },
             Reasoning::Medium => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 reasoning_effort: Some(ReasoningEffort::High),
             },
             Reasoning::Low => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 reasoning_effort: Some(ReasoningEffort::Low),
             },
             Reasoning::None => Self {
-                thinking: ThinkingConfig { r#type: "disabled" },
+                thinking: Some(ThinkingConfig { r#type: "disabled" }),
                 reasoning_effort: None,
             },
         }
@@ -116,26 +121,27 @@ impl From<Reasoning> for ThinkingWithEffort {
 impl From<Reasoning> for ThinkingWithOutputConfig {
     fn from(reasoning: Reasoning) -> Self {
         match reasoning {
+            Reasoning::Default => Self::default(),
             Reasoning::Max => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::Max,
                 }),
             },
             Reasoning::Medium => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::High,
                 }),
             },
             Reasoning::Low => Self {
-                thinking: ThinkingConfig { r#type: "enabled" },
+                thinking: Some(ThinkingConfig { r#type: "enabled" }),
                 output_config: Some(OutputConfig {
                     effort: ReasoningEffort::Low,
                 }),
             },
             Reasoning::None => Self {
-                thinking: ThinkingConfig { r#type: "disabled" },
+                thinking: Some(ThinkingConfig { r#type: "disabled" }),
                 output_config: None,
             },
         }

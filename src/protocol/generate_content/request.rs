@@ -95,7 +95,8 @@ pub struct ThinkingField {
 #[serde(rename_all = "camelCase")]
 struct ThinkingConfig {
     include_thoughts: bool,
-    thinking_level: ThinkingLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_level: Option<ThinkingLevel>,
 }
 
 #[derive(Serialize)]
@@ -113,11 +114,12 @@ impl From<Reasoning> for ThinkingField {
             thinking_config: ThinkingConfig {
                 include_thoughts: true,
                 thinking_level: match reasoning {
-                    Reasoning::Max => ThinkingLevel::High,
-                    Reasoning::Medium => ThinkingLevel::Medium,
-                    Reasoning::Low => ThinkingLevel::Low,
+                    Reasoning::Default => None,
+                    Reasoning::Max => Some(ThinkingLevel::High),
+                    Reasoning::Medium => Some(ThinkingLevel::Medium),
+                    Reasoning::Low => Some(ThinkingLevel::Low),
                     // Google 无法禁用推理
-                    Reasoning::None => ThinkingLevel::Minimal,
+                    Reasoning::None => Some(ThinkingLevel::Minimal),
                 },
             },
         }

@@ -1,11 +1,10 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::MiMo;
 use crate::protocol::chat_completions::{ChatCompletions, ReasoningField};
 use crate::protocol::messages::Messages;
 use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
 use crate::request::Reasoning;
 use serde::Serialize;
 
@@ -27,7 +26,11 @@ impl Provider for Xiaomi {
 impl Serves<ChatCompletions> for Xiaomi {
     type Reasoning = ReasoningField;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.xiaomimimo.com/v1/chat/completions".to_string()
     }
 }
@@ -35,7 +38,11 @@ impl Serves<ChatCompletions> for Xiaomi {
 impl Serves<Responses> for Xiaomi {
     type Reasoning = ReasoningPlaceholder;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.xiaomimimo.com/v1/responses".to_string()
     }
 }
@@ -43,23 +50,19 @@ impl Serves<Responses> for Xiaomi {
 impl Serves<Messages> for Xiaomi {
     type Reasoning = ThinkingField;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.xiaomimimo.com/anthropic/v1/messages".to_string()
     }
 }
 
-impl ModelFor<Xiaomi> for MiMo {
-    fn name(&self) -> &'static str {
-        match self {
-            MiMo::Standard => "mimo-v2.5",
-            MiMo::Pro => "mimo-v2.5-pro",
-        }
-    }
-}
-
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct ThinkingField {
-    thinking: ThinkingConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<ThinkingConfig>,
 }
 
 #[derive(Serialize)]
@@ -70,10 +73,10 @@ struct ThinkingConfig {
 impl From<Reasoning> for ThinkingField {
     fn from(reasoning: Reasoning) -> Self {
         Self {
-            thinking: if reasoning == Reasoning::None {
-                ThinkingConfig { r#type: "disabled" }
-            } else {
-                ThinkingConfig { r#type: "enabled" }
+            thinking: match reasoning {
+                Reasoning::Default => None,
+                Reasoning::None => Some(ThinkingConfig { r#type: "disabled" }),
+                _ => Some(ThinkingConfig { r#type: "enabled" }),
             },
         }
     }

@@ -1,10 +1,9 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::ChatGPT;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
 use crate::request::Reasoning;
 use serde::Serialize;
 
@@ -26,7 +25,11 @@ impl Provider for OpenAI {
 impl Serves<ChatCompletions> for OpenAI {
     type Reasoning = ReasoningEffortField;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.openai.com/v1/chat/completions".to_string()
     }
 }
@@ -34,24 +37,19 @@ impl Serves<ChatCompletions> for OpenAI {
 impl Serves<Responses> for OpenAI {
     type Reasoning = ReasoningPlaceholder;
 
-    fn url(_: &str) -> String {
-        "https://api.openai.com/v1/responses".to_string()
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
     }
-}
 
-impl ModelFor<OpenAI> for ChatGPT {
-    fn name(&self) -> &'static str {
-        match self {
-            ChatGPT::Mini => "gpt-5.6-luna",
-            ChatGPT::Standard => "gpt-5.6-terra",
-            ChatGPT::Pro => "gpt-5.6-sol",
-        }
+    fn url(&self, _: &str) -> String {
+        "https://api.openai.com/v1/responses".to_string()
     }
 }
 
 #[derive(Serialize)]
 pub struct ReasoningEffortField {
-    reasoning_effort: ReasoningEffort,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<ReasoningEffort>,
 }
 
 #[derive(Serialize)]
@@ -69,10 +67,11 @@ impl From<Reasoning> for ReasoningEffortField {
     fn from(reasoning: Reasoning) -> Self {
         Self {
             reasoning_effort: match reasoning {
-                Reasoning::Max => ReasoningEffort::XHigh,
-                Reasoning::Medium => ReasoningEffort::Medium,
-                Reasoning::Low => ReasoningEffort::Low,
-                Reasoning::None => ReasoningEffort::None,
+                Reasoning::Default => None,
+                Reasoning::Max => Some(ReasoningEffort::XHigh),
+                Reasoning::Medium => Some(ReasoningEffort::Medium),
+                Reasoning::Low => Some(ReasoningEffort::Low),
+                Reasoning::None => Some(ReasoningEffort::None),
             },
         }
     }

@@ -7,12 +7,14 @@ use shiomi::program::Program;
 use shiomi::program::content::Content;
 use shiomi::program::launch::Environment;
 use shiomi::program::launch::{Landing, Launch};
+use shiomi::request::Reasoning;
 use shiomi::store::{Mismatch, Opened};
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::TryRecvError};
 
 pub struct Session<F> {
     environment: Environment,
+    reasoning: Reasoning,
     program: Arc<Program>,
     read_only: Option<Mismatch>,
     fly: Arc<F>,
@@ -24,7 +26,14 @@ pub struct Session<F> {
 
 pub trait Fly: Send + Sync + 'static {
     fn app(&self) -> Shiomi;
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error>;
+    fn fly<T: Pilot>(
+        &self,
+        program: &Program,
+        directive: String,
+        environment: Environment,
+        reasoning: Reasoning,
+        pilot: &T,
+    ) -> Result<Launch, Error>;
 }
 
 impl<F: Fly> Session<F> {
@@ -36,6 +45,7 @@ impl<F: Fly> Session<F> {
 
         Ok(Self {
             environment: fly.app().environment()?,
+            reasoning: Reasoning::Default,
             program: Arc::new(program),
             read_only,
             fly: Arc::new(fly),
@@ -48,6 +58,12 @@ impl<F: Fly> Session<F> {
 
     pub fn environment(&self) -> &Environment {
         &self.environment
+    }
+
+    pub fn set_reasoning(&mut self, reasoning: Reasoning) -> Result<(), Error> {
+        self.editable()?;
+        self.reasoning = reasoning;
+        Ok(())
     }
 
     pub fn set_cwd(&mut self, path: &std::path::Path) -> Result<(), Error> {
@@ -128,9 +144,10 @@ impl<F: Fly> Session<F> {
         let (relay, flight) = Relay::channel();
         let fly = self.fly.clone();
         let environment = self.environment.clone();
+        let reasoning = self.reasoning;
         let program = self.program.clone();
         std::thread::spawn(move || {
-            let result = fly.fly(&program, directive, environment, &relay);
+            let result = fly.fly(&program, directive, environment, reasoning, &relay);
             // Release the history before the terminal event authorizes a commit.
             drop(program);
             relay.finish(result);

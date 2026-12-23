@@ -4,15 +4,13 @@ use crate::frontend::one_shot::OneShot;
 use crate::frontend::session::{Fly, Session};
 use crate::frontend::tui::Tui;
 use clap::{Parser, ValueEnum};
+use shiomi::engine::Engine;
 use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot};
-use shiomi::model::DeepSeek;
 use shiomi::program::Program;
 use shiomi::program::launch::Environment;
 use shiomi::program::launch::Launch;
-use shiomi::protocol::messages::Messages;
-use shiomi::protocol::{Protocol, Serves};
-use shiomi::provider::ModelFor;
+use shiomi::provider::ProviderId;
 use shiomi::request::Reasoning;
 use shiomi::store::Opened;
 
@@ -36,7 +34,7 @@ struct Cli {
     #[arg(long)]
     cwd: Option<std::path::PathBuf>,
 
-    #[arg(value_enum, default_value_t = Reasoning::Low)]
+    #[arg(value_enum, default_value_t = Reasoning::Default)]
     reasoning: Reasoning,
 }
 
@@ -68,44 +66,39 @@ fn run() -> Result<(), Error> {
 }
 
 fn start(app: shiomi::app::Shiomi, reasoning: Reasoning, cwd: Option<std::path::PathBuf>) -> Result<Session<impl Fly>, Error> {
-    let provider = app.catalogs().unwrap().deepseek.provider().clone();
-    session(app, Messages, provider, DeepSeek::Flash, reasoning, cwd)
+    let catalogs = app.catalogs().ok_or_else(|| Error::Session("尚未加载模型目录".into()))?;
+    let engine = Engine::resolve(catalogs, ProviderId::DeepSeek, "deepseek-flash", None)?;
+    let craft = Craft::new(engine, app);
+    session(craft.binding(), craft, reasoning, cwd)
 }
 
-fn session<Pv, M, P>(
-    app: shiomi::app::Shiomi,
-    protocol: P,
-    provider: Pv,
-    model: M,
+fn session<F: Fly>(
+    binding: shiomi::program::Binding,
+    fly: F,
     reasoning: Reasoning,
     cwd: Option<std::path::PathBuf>,
-) -> Result<Session<Craft<P, Pv, M>>, Error>
-where
-    Pv: Serves<P> + Send + Sync + 'static,
-    M: ModelFor<Pv> + Send + Sync + 'static,
-    P: Protocol + Send + Sync + 'static,
-{
-    let craft = Craft::new(protocol, provider, model, reasoning, app);
-    let program = Program::new(craft.binding());
-
-    let mut session = Session::open(Opened::Live(program), craft)?;
+) -> Result<Session<F>, Error> {
+    let mut session = Session::open(Opened::Live(Program::new(binding)), fly)?;
+    session.set_reasoning(reasoning)?;
     if let Some(cwd) = cwd {
         session.set_cwd(&cwd)?;
     }
     Ok(session)
 }
 
-impl<P, Pv, M> Fly for Craft<P, Pv, M>
-where
-    P: Protocol + Send + Sync + 'static,
-    Pv: Serves<P> + Send + Sync + 'static,
-    M: ModelFor<Pv> + Send + Sync + 'static,
-{
+impl Fly for Craft {
     fn app(&self) -> shiomi::app::Shiomi {
         self.app().clone()
     }
-    fn fly<T: Pilot>(&self, program: &Program, directive: String, environment: Environment, pilot: &T) -> Result<Launch, Error> {
-        self.fly(program, directive, environment, pilot)
+    fn fly<T: Pilot>(
+        &self,
+        program: &Program,
+        directive: String,
+        environment: Environment,
+        reasoning: Reasoning,
+        pilot: &T,
+    ) -> Result<Launch, Error> {
+        self.fly(program, directive, environment, reasoning, pilot)
     }
 }
 
@@ -118,5 +111,8 @@ fn home_and_cwd_are_independent_for_both_frontends() {
         let cli = Cli::try_parse_from(["shiomi", shell, "--home", "instance"]).unwrap();
         assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("instance")));
         assert!(cli.cwd.is_none());
+        assert_eq!(cli.reasoning, Reasoning::Default);
+        let explicit = Cli::try_parse_from(["shiomi", shell, "none"]).unwrap();
+        assert_eq!(explicit.reasoning, Reasoning::None);
     }
 }

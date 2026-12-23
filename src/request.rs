@@ -2,9 +2,11 @@ use crate::role::Role;
 use chrono::{DateTime, Local};
 use clap::ValueEnum;
 
-#[allow(unused)]
-#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, ValueEnum, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Reasoning {
+    #[default]
+    Default,
     Max,
     Medium,
     Low,

@@ -16,6 +16,16 @@ pub mod messages;
 pub mod responses;
 pub mod stream;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtocolId {
+    Messages,
+    ChatCompletions,
+    GenerateContent,
+    Responses,
+    Interactions,
+}
+
 pub trait Protocol {
     const NAME: &'static str;
 
@@ -41,15 +51,13 @@ pub trait Protocol {
 pub trait Serves<P>: Provider {
     const MODEL_SWITCH: bool = false;
 
-    type Reasoning: Serialize + From<Reasoning>;
+    type Reasoning: Serialize;
 
-    fn url(model: &str) -> String;
+    fn url(&self, model: &str) -> String;
     fn headers(&self) -> Result<Vec<(&'static str, HeaderValue)>, Error> {
         Ok(vec![("Authorization", crate::provider::sensitive(&format!("Bearer {}", self.key()?))?)])
     }
-    fn reasoning(reasoning: Reasoning) -> Self::Reasoning {
-        reasoning.into()
-    }
+    fn reasoning(model: &crate::catalog::Model<Self>, reasoning: Reasoning) -> Self::Reasoning;
 }
 
 #[derive(Debug, PartialEq)]

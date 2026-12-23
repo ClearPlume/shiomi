@@ -2,9 +2,9 @@ use crate::error::{ConfigError, Error};
 
 pub mod app;
 pub mod catalog;
+pub mod engine;
 pub mod error;
 pub mod flight;
-pub mod model;
 pub mod program;
 mod prompt;
 pub mod protocol;

@@ -1,10 +1,9 @@
-use crate::catalog::ModelInfo;
+use crate::catalog::{Model, ModelInfo};
 use crate::error::Error;
-use crate::model::Grok;
 use crate::protocol::chat_completions::ChatCompletions;
 use crate::protocol::responses::Responses;
 use crate::protocol::{ReasoningPlaceholder, Serves};
-use crate::provider::{ModelFor, Provider};
+use crate::provider::Provider;
 use crate::request::Reasoning;
 use serde::Serialize;
 
@@ -27,7 +26,11 @@ impl Provider for xAI {
 impl Serves<ChatCompletions> for xAI {
     type Reasoning = ReasoningField;
 
-    fn url(_: &str) -> String {
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
+    }
+
+    fn url(&self, _: &str) -> String {
         "https://api.x.ai/v1/chat/completions".to_string()
     }
 }
@@ -35,22 +38,19 @@ impl Serves<ChatCompletions> for xAI {
 impl Serves<Responses> for xAI {
     type Reasoning = ReasoningPlaceholder;
 
-    fn url(_: &str) -> String {
-        "https://api.x.ai/v1/responses".to_string()
+    fn reasoning(_: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning {
+        reasoning.into()
     }
-}
 
-impl ModelFor<xAI> for Grok {
-    fn name(&self) -> &'static str {
-        match self {
-            Grok::Standard => "grok-4.6",
-        }
+    fn url(&self, _: &str) -> String {
+        "https://api.x.ai/v1/responses".to_string()
     }
 }
 
 #[derive(Serialize)]
 pub struct ReasoningField {
-    reasoning: ReasoningConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ReasoningConfig>,
 }
 
 #[derive(Serialize)]
@@ -71,16 +71,16 @@ enum ReasoningEffort {
 // noinspection DuplicatedCode
 impl From<Reasoning> for ReasoningField {
     fn from(reasoning: Reasoning) -> Self {
+        let effort = match reasoning {
+            Reasoning::Default => return Self { reasoning: None },
+            Reasoning::Max => ReasoningEffort::XHigh,
+            Reasoning::Medium => ReasoningEffort::High,
+            Reasoning::Low => ReasoningEffort::Medium,
+            // xAI 无法禁用推理
+            Reasoning::None => ReasoningEffort::Low,
+        };
         Self {
-            reasoning: ReasoningConfig {
-                effort: match reasoning {
-                    Reasoning::Max => ReasoningEffort::XHigh,
-                    Reasoning::Medium => ReasoningEffort::High,
-                    Reasoning::Low => ReasoningEffort::Medium,
-                    // xAI 无法禁用推理
-                    Reasoning::None => ReasoningEffort::Low,
-                },
-            },
+            reasoning: Some(ReasoningConfig { effort }),
         }
     }
 }

@@ -2,7 +2,6 @@ use crate::error::Error;
 use crate::program::content::Content;
 use crate::program::launch::Launch;
 use crate::protocol::{Chunk, Extracted, PieceKind, Protocol, StopReason, TextCursor, json};
-use crate::request::Reasoning;
 use crate::tool::ToolSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -195,13 +194,6 @@ pub struct Request<R> {
     stream: bool,
 }
 
-#[derive(Serialize)]
-struct ThinkingConfig {
-    r#type: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    budget_tokens: Option<i32>,
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Event {
@@ -274,36 +266,6 @@ enum BlockUpdate {
 #[derive(Deserialize)]
 struct StopDelta {
     stop_reason: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct ThinkingField {
-    thinking: ThinkingConfig,
-}
-
-impl From<Reasoning> for ThinkingField {
-    fn from(reasoning: Reasoning) -> Self {
-        Self {
-            thinking: match reasoning {
-                Reasoning::Max => ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: Some(32000),
-                },
-                Reasoning::Medium => ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: Some(8000),
-                },
-                Reasoning::Low => ThinkingConfig {
-                    r#type: "enabled",
-                    budget_tokens: Some(2000),
-                },
-                Reasoning::None => ThinkingConfig {
-                    r#type: "disabled",
-                    budget_tokens: None,
-                },
-            },
-        }
-    }
 }
 
 #[cfg(test)]

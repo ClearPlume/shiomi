@@ -143,3 +143,110 @@ fn failed_save_keeps_last_success_and_retry_clears_error() {
         assert!(catalog.resolve("new").is_some());
     });
 }
+
+fn engine_catalogs() -> Catalogs {
+    fn catalog<V: CatalogProvider + Default>() -> Catalog<V> {
+        Catalog {
+            provider: V::default(),
+            path: PathBuf::new(),
+            snapshot: Some(Snapshot {
+                provider: V::ID,
+                updated_at: Utc::now(),
+                models: vec![entry("models/new", None)],
+            }),
+            error: None,
+        }
+    }
+    Catalogs {
+        deepseek: catalog(),
+        google: catalog(),
+        anthropic: catalog(),
+        openai: catalog(),
+        openrouter: catalog(),
+        xai: catalog(),
+        xiaomi: catalog(),
+    }
+}
+
+#[test]
+fn engine_resolves_defaults_and_explicit_protocols_and_projects_reasoning() {
+    use crate::engine::Engine;
+    use crate::protocol::{Protocol, ProtocolId::*, Serves};
+    use crate::request::Reasoning;
+    use serde_json::{Value, json};
+
+    fn check<P: Protocol, V: Serves<P>>(_: P, model: Model<V>, none: Value) {
+        let request = |level| json!(P::request(model.id(), V::reasoning(&model, level), "", &[], []));
+        let mut default = request(Reasoning::Default);
+        if P::NAME == "generate_content" {
+            assert_eq!(default["generationConfig"], json!({"thinkingConfig":{"includeThoughts":true}}));
+            assert_eq!(request(Reasoning::None)["generationConfig"], none);
+            assert!(model.provider().url(model.id()).ends_with("/models/new:streamGenerateContent?alt=sse"));
+        } else {
+            assert_eq!(default["model"], "models/new");
+            for key in ["thinking", "reasoning", "reasoning_effort", "output_config"] {
+                assert!(default.get(key).is_none(), "{} {key}", V::NAME);
+            }
+            default.as_object_mut().unwrap().extend(none.as_object().unwrap().clone());
+            assert_eq!(request(Reasoning::None), default);
+        }
+    }
+
+    let catalogs = engine_catalogs();
+    for (provider, name, protocol, is_default) in [
+        (DS::ID, DS::NAME, Messages, true),
+        (DS::ID, DS::NAME, ChatCompletions, false),
+        (Anthropic::ID, Anthropic::NAME, Messages, true),
+        (Google::ID, Google::NAME, GenerateContent, true),
+        (OpenAI::ID, OpenAI::NAME, ChatCompletions, true),
+        (OpenRouter::ID, OpenRouter::NAME, ChatCompletions, true),
+        (xAI::ID, xAI::NAME, ChatCompletions, true),
+        (Xiaomi::ID, Xiaomi::NAME, Messages, true),
+        (Xiaomi::ID, Xiaomi::NAME, ChatCompletions, false),
+    ] {
+        let resolve = |protocol| Engine::resolve(&catalogs, provider, "models/new", protocol).unwrap();
+        let engine = resolve(Some(protocol));
+        let binding = engine.binding();
+        assert_eq!(binding.provider, name);
+        assert_eq!(binding.protocol, json!(protocol));
+        assert_eq!(binding.model, "models/new");
+        if is_default {
+            assert_eq!(resolve(None).binding().protocol, binding.protocol);
+        }
+        let disabled = json!({"thinking":{"type":"disabled"}});
+        let off = json!({"reasoning":{"effort":"none"}});
+        match engine {
+            Engine::DeepSeekMessages(p, m) => check(p, m, disabled),
+            Engine::DeepSeekChat(p, m) => check(p, m, disabled),
+            Engine::AnthropicMessages(p, m) => check(p, m, disabled),
+            Engine::GoogleGenerate(p, m) => check(p, m, json!({"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"MINIMAL"}})),
+            Engine::OpenAIChat(p, m) => check(p, m, json!({"reasoning_effort":"none"})),
+            Engine::OpenRouterChat(p, m) => check(p, m, off),
+            Engine::XAIChat(p, m) => check(p, m, json!({"reasoning":{"effort":"low"}})),
+            Engine::XiaomiMessages(p, m) => check(p, m, disabled),
+            Engine::XiaomiChat(p, m) => check(p, m, off),
+        }
+    }
+}
+
+#[test]
+fn engine_rejects_missing_models_catalogs_and_unsupported_protocols() {
+    use crate::engine::Engine;
+    use crate::protocol::ProtocolId::*;
+    let mut catalogs = engine_catalogs();
+    for (provider, protocol) in [
+        (DS::ID, Responses),
+        (Google::ID, Interactions),
+        (Anthropic::ID, ChatCompletions),
+        (Xiaomi::ID, GenerateContent),
+        (OpenAI::ID, Messages),
+    ] {
+        let error = Engine::resolve(&catalogs, provider, "models/new", Some(protocol)).err().unwrap();
+        assert!(error.to_string().contains("不支持协议"));
+    }
+    assert!(Engine::resolve(&catalogs, Google::ID, "new", None).is_err());
+    catalogs.deepseek.snapshot = None;
+    catalogs.deepseek.error = Some("offline".into());
+    let error = Engine::resolve(&catalogs, DS::ID, "models/new", None).err().unwrap();
+    assert!(error.to_string().contains("offline"));
+}

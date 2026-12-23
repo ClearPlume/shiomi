@@ -27,6 +27,7 @@ fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
 
     let mut history = program();
     history.launches.push(Launch {
+        reasoning: Default::default(),
         environment: crate::frontend::tests::test_app().environment().unwrap(),
         model: "test".into(),
         directive: "问".into(),
@@ -148,6 +149,7 @@ fn failed_request_shows_agent_without_creating_an_answer() {
     use shiomi::program::launch::Launch;
     let mut history = program();
     history.launches.push(Launch {
+        reasoning: Default::default(),
         environment: crate::frontend::tests::test_app().environment().unwrap(),
         model: "m".into(),
         directive: "你是谁？".into(),
@@ -216,43 +218,13 @@ fn wait_for_batch(tui: &mut Tui<impl Fly>) {
 
 #[test]
 fn tools_and_approval_round_trip_through_messages() {
-    use crate::frontend::tests::http::reply;
+    use crate::frontend::tests::http::{Loopback, reply};
     use shiomi::{
         app::{Policy, Shiomi, approval::Choice},
-        flight::Craft,
-        protocol::{Serves, messages::Messages},
-        provider::{ModelFor, Provider},
-        request::Reasoning,
+        protocol::messages::Messages,
         tool::{Grant, Outcome, RegisteredTool, get_time::GetTime},
     };
-    use std::{
-        fs,
-        net::{SocketAddr, TcpListener},
-        sync::OnceLock,
-    };
-    static ENDPOINT: OnceLock<SocketAddr> = OnceLock::new();
-    struct Local;
-    impl Provider for Local {
-        const NAME: &'static str = "local";
-        fn models(&self) -> Result<Vec<shiomi::catalog::ModelInfo>, Error> {
-            unreachable!("conversation tests do not refresh catalogs")
-        }
-        fn key(&self) -> Result<&str, Error> {
-            Ok("local")
-        }
-    }
-    impl Serves<Messages> for Local {
-        type Reasoning = <shiomi::provider::deepseek::DS as Serves<Messages>>::Reasoning;
-        fn url(_: &str) -> String {
-            format!("http://{}/", ENDPOINT.get().unwrap())
-        }
-    }
-    impl ModelFor<Local> for Local {
-        fn name(&self) -> &'static str {
-            "local"
-        }
-    }
-
+    use std::{fs, net::TcpListener};
     const CALLS: &str = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
 data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"proof"}}
 data: {"type":"content_block_stop","index":0}
@@ -269,7 +241,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     const END: &str = r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 "#;
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    ENDPOINT.set(server.local_addr().unwrap()).unwrap();
+    let address = server.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
         reply(&server, CALLS);
         reply(&server, CALLS);
@@ -281,7 +253,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     fs::create_dir(&home).unwrap();
     let path = home.join("settings.toml");
     let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
-    let craft = Craft::new(Messages, Local, Local, Reasoning::Low, app.clone());
+    let craft = Loopback::new(app.clone(), Messages, address, "local");
     let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap());
     press(&mut tui, "/tools".chars().map(Char));
     assert!(screen(&mut tui).contains("/tools"));
@@ -436,11 +408,6 @@ fn partial_arguments_are_indexed_and_browsing_stays_put() {
 fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     use shiomi::{
         app::{Policy, Shiomi},
-        flight::Craft,
-        model::DeepSeek,
-        protocol::messages::Messages,
-        provider::deepseek::DS,
-        request::Reasoning,
         tool::{RegisteredTool, get_time::GetTime},
     };
     use std::fs;
@@ -449,10 +416,9 @@ fn system_commands_preserve_the_draft_and_update_the_next_briefing() {
     let dir = home.join("system");
     let settings = home.join("settings.toml");
     let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
-    let craft = Craft::new(Messages, DS::default(), DeepSeek::Flash, Reasoning::Low, app.clone());
-    let initial = shiomi::program::Program::new(craft.binding());
+    let (session, _rx) = crate::frontend::tests::session_with_app(Opened::Live(program()), app.clone());
     assert_eq!(app.briefing().unwrap().trim(), "");
-    let mut tui = Tui::new(Session::open(Opened::Live(initial), craft).unwrap());
+    let mut tui = Tui::new(session);
     fs::write(dir.join("A.md"), "alpha").unwrap();
     fs::write(dir.join("B.md"), "beta").unwrap();
     press(&mut tui, [Char('草'), Home, Char('/')]);
