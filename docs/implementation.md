@@ -12,7 +12,7 @@ OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。�
 
 实例默认使用 `~/.shiomi`，可通过 `--home` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
-配置好 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`。
+配置好 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`。当前需要 DeepSeek 目录中存在 `deepseek-flash`。省略推理参数时使用 `Default`，如需复跑旧的 Low 档，在 `one-shot` 后加 `low`。
 
 ```powershell
 $demo = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
@@ -147,7 +147,7 @@ cargo run --locked -- tui --cwd $project.FullName
 
 ### 模型目录与预设的实施与验收
 
-[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现各家完整列表获取、目录加载和缓存，已接入两个前端的启动路径。当前 [main.rs](../src/main.rs) 仍固定使用 DeepSeek Flash、Messages 和默认 Low，先构造 Craft 再打开 Session。上面的 OneShot 示例仍依赖这条路径，迁移时一起更新示例配置与复跑说明。
+[交互规则](design.md#模型目录与预设)和[目标类型](architecture.md#模型目录的目标类型)已确定，已实现各家完整列表获取、目录加载和缓存，已接入两个前端的启动路径。[main.rs](../src/main.rs) 暂时按 DeepSeek、`deepseek-flash` 和默认协议 Messages 调用 [Engine::resolve](../src/engine.rs)。TUI 与 OneShot 都要求目录或缓存中有这个精确 ID，否则启动报错。没有自动别名或后备模型。预设配置和未选择模型时进入 TUI 的路径留到第 3 步。
 
 讨论时用本机 Python 并行请求过一次七家模型列表，全部成功，共 695 条，耗时约 1.84 秒。仅供估计启动成本，不能作为 Rust 性能或目录数量的验收标准。同步 I/O 可用 `std::thread::scope` 并行拉取，避免串行累加七家等待时间。
 
@@ -199,14 +199,14 @@ cargo run --locked -- tui --cwd $project.FullName
 
 按[凭据规则](design.md#服务商凭据)在实例设置中填写密钥或环境变量引用。运行 `cargo run --locked -- tui`。检查实例配置、系统指令入口和模型目录三项。七家服务商在目录下按固定位置更新，显示完成数、模型数、回退状态及失败原因。完成后摘要留在空白聊天区，首条消息出现后隐藏，不写入历史。启动途中可按 Ctrl+C 退出。
 
-OneShot 在终端的 stderr 上原地更新模型目录完成数。全部返回后，目录标题标记为 `✓`，有异常时为 `!`，下方按完成顺序列出各家结果。最后输出 `✓ Preflight 完成` 再读取 stdin。重定向 stderr 时省略原地刷新。终端输入支持多行，Enter 换行。在空行按 Ctrl+Z 再按 Enter（Windows）或按 Ctrl+D（Unix）发送。操作提示只在 stdin 为终端时写到 stderr，管道和文件输入仍读到 EOF。用临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
+OneShot 在终端的 stderr 上原地更新模型目录完成数。全部返回后，目录标题标记为 `✓`，有异常时为 `!`，下方按完成顺序列出各家结果。最后输出 `✓ Preflight 完成` 再读取 stdin。重定向 stderr 时省略原地刷新。终端输入支持多行，Enter 换行。在空行按 Ctrl+Z 再按 Enter（Windows）或按 Ctrl+D（Unix）发送。操作提示只在 stdin 为终端时写到 stderr，管道和文件输入仍读到 EOF。用有可用 DeepSeek Flash 目录的临时 home 和空 stdin 运行 `shiomi one-shot` 可单独检查启动，随后会因输入为空以 1 退出，不发送对话。实测七家缓存合计 695 条，stdout 为空。另一次显式设置所有密钥为空，DeepSeek 回退到预置缓存，其他需要凭据的目录不可用，OpenRouter 仍可读取公开列表。
 
 #### 实施顺序
 
 建议按以下顺序实施，每步用本地样例或 HTTP 回环验证。
 
 1. **目录与缓存（已完成）**。验证同名 ID 按服务商隔离、缺少时间的条目排在最后。模拟一家超时或后续分页失败，检查其旧文件与成功时间不变、其他家正常更新。无缓存时单家失败不阻止其他家使用。DeepSeek 的配置键和缓存文件名使用 `deepseek`。
-2. **类型与请求**。迁移静态枚举、Craft、Fly 和依赖 ModelFor 的测试辅助类型。逐一验证九种 Engine 组合，拒绝不支持的协议。检查 Default 省略控制字段，None 按具体适配发送。保留原有工具调用、签名和历史重建测试。
+2. **类型与请求（已完成）**。[目录测试](../src/catalog/tests.rs) 覆盖九种 Engine 组合、默认协议、Binding、目录缺失、模型缺失、协议不支持及请求序列化。`Default` 省略开关与档位，Google 保留思考摘要请求。`None` 沿用各家映射，包括 Google 的 MINIMAL 和 xAI 的 low。[HTTP 回环](../src/frontend/tests/http.rs) 验证多 Burn 共用本轮推理等级、运行中拒绝修改、失败后重试及编辑重发使用当前等级，并核对工具往返、签名和历史截断。
 3. **配置与启动**。验证默认预设、CLI 优先级、无默认预设和无效预设两种启动路径。检查保存工具或系统指令设置后预设与默认选择仍在。未选模型时 TUI 可浏览，不能发送。空会话选择成功后核对 Binding 与实际请求一致。
 4. **前端**。验证 `/model` 搜索与单家刷新、`/preset` 直接选择与本地重读、失效项标红且不可选。检查 `/think` 的列表与命令、右上角显示和运行中限制。用含工具调用的多 Burn 样例核对所有请求与 Launch 的档位，修改后分别重试和编辑重发，确认使用当前值且 TOML 不变。
 

@@ -23,7 +23,9 @@ CLI 已注册 `get_time` 和[九个文件工具](docs/design.md#文件工具)，
 
 Chat Completions 和 Generate Content 已接入工具声明、流式调用组装和结果回传，复用现有审批与执行循环。本地 HTTP 回环已验证同名多调用、拒绝附言和编辑续聊，作者已确认 Chat Completions，并用 Google Generate Content 跑通取时、写入、读回和删除。Responses 和 Google Interactions 仍仅声明端点，接入时需验证编辑后能从保留的历史重建请求。Shell 和 MCP 暂不接入。
 
-[模型目录与预设](docs/design.md#模型目录与预设)已完成七家列表实测与 `Provider::models`。各家自行认证、解析和翻页，只交付完整的 `Vec<ModelInfo>`。[Preflight](src/app/preflight.rs) 已接入 TUI 和 OneShot，启动时读取实例配置、准备指令入口、并行加载[目录与缓存](src/catalog.rs)。`[providers.<provider>].api_key` 支持明文和 `$变量名`，省略或留空时不读取环境变量，视为未配置。服务商持有解析后的凭据，保存设置时保留原始配置。请求迁移、预设和会话级 `/think` 仍待实现。已确定[目标类型结构](docs/architecture.md#模型目录的目标类型)和[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)。当前 CLI 仍使用静态模型枚举，下一步迁移 Engine 和请求。只处理新会话选型，已有历史的会话切换模型暂缓。
+[模型目录与预设](docs/design.md#模型目录与预设)已完成七家列表实测与 `Provider::models`。各家自行认证、解析和翻页，只交付完整的 `Vec<ModelInfo>`。[Preflight](src/app/preflight.rs) 已接入 TUI 和 OneShot，启动时读取实例配置、准备指令入口、并行加载[目录与缓存](src/catalog.rs)。`[providers.<provider>].api_key` 支持明文和 `$变量名`，省略或留空时不读取环境变量，视为未配置。服务商持有解析后的凭据，保存设置时保留原始配置。
+
+[Engine](src/engine.rs) 已接入九种服务商与协议组合，Craft 按目录模型发起请求，Session 在发送时将推理等级写入 Launch。CLI 暂时从 DeepSeek 目录选择 `deepseek-flash` 和默认协议 Messages，缺少目录或 ID 时启动报错。未指定推理等级时使用 `Default`。下一步按[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)接入预设配置、默认选择与未选模型的启动路径，之后再做 /model、/preset、/think。只处理新会话选型，已有历史的会话切换模型暂缓。
 
 后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。讨论思考折叠、日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
 
@@ -31,7 +33,7 @@ Chat Completions 和 Generate Content 已接入工具声明、流式调用组装
 
 ## 修改时保留的语义
 
-- 模型、服务商和协议各有独立身份。迁移时移除静态模型枚举和 `ModelFor<V>`，由 `Catalog<V>` 解析出 `Model<V>`，`Engine` 分派给受 `V: Serves<P>` 和 `P: Protocol` 约束的泛型函数。`Reasoning` 表达用户意图，具体映射可以因服务商、协议和模型而异。
+- 模型、服务商和协议各有独立身份。由 `Catalog<V>` 解析出 `Model<V>`，`Engine` 分派给受 `V: Serves<P>` 和 `P: Protocol` 约束的泛型函数。`Reasoning` 表达用户意图，具体映射可以因服务商、协议和模型而异。
 - 沿用航天命名。`Craft` 控制执行，`Program` 保存历史，`Pilot` 提供交互和决策。一次用户输入发起一个 `Launch`，可包含多个 `Burn`。每个 `Burn` 保存一次模型响应及其后的工具结果，可包含多个调用。
 - `Chunk` 是一次协议更新，`Piece` 是输出碎片，`Delta` 是前端可见增量，`Element` 是进入历史的完整元素，`Echo` 是附属于具体元素的协议往返数据。区分响应内组装位置 `index`、本地调用与结果的关联身份 `identity` 和协议调用标识 `id`。
 - 仅当最后一轮为 `Landing::Failed` 时，因结束状态拦截直接发送，保留草稿并允许重试或编辑。`Aborted`、`Length`、`ContentFilter` 和 `Stop` 均允许续聊。

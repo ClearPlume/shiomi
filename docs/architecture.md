@@ -94,25 +94,25 @@ pub trait Tool {
 | 契约 | 它决定什么 |
 | --- | --- |
 | Provider | 服务商名称、凭据来源和本家完整模型列表的获取。 |
-| ModelFor<服务商> | 哪些模型能在这个服务商上使用，以及请求时使用的模型名。显示名可以与线上名称不同。 |
+| Catalog<V> | 按本家目录中的原始 ID 解析 `Model<V>`，显示名只用于展示。 |
 | Serves<协议> | 服务商是否提供该协议，以及端点、认证头和推理档位的报文形状。端点允许依赖模型名。 |
 | Protocol | 如何将 briefing、工具定义和结构化历史投影成请求，如何通过带游标的 extract 将协议事件归一化为 Chunk、Skip、End 或同时含输出和终止原因的 Final。 |
 
-构造 Craft 时，Rust 在编译期检查 ModelFor<V>、Serves<P> 和 P: Protocol。服务商可以先声明端点，协议实现就绪后才能用于对话。密钥是否存在、远端是否接受报文、响应是否符合协议仍要在运行时判断。系统提示独立传入，因为有的协议把它放入消息数组，有的放入顶层字段。
+[Engine](../src/engine.rs) 负责运行时选型，Rust 在泛型分派处检查 `V: Serves<P>` 和 `P: Protocol`。服务商可以先声明端点，协议实现就绪后才能用于对话。密钥是否存在、远端是否接受报文、响应是否符合协议仍要在运行时判断。系统提示独立传入，因为有的协议把它放入消息数组，有的放入顶层字段。
 
 [Provider::models](../src/provider.rs) 返回 `Result<Vec<ModelInfo>, Error>`。每家负责列表地址、认证、响应解析和必要的翻页。任一页失败就返回错误。响应格式一致的服务商可复用 [私有函数](../src/provider/models.rs)。目录层只接收完整列表，不接触分页游标。`ProviderId` 用于标识服务商，不负责分派响应解析。
 
 [Preflight](../src/app/preflight.rs) 解析实例设置、确保系统指令入口存在，再并行准备各家目录。每家完成立即报告结果，全部完成后将目录交给 Shiomi 共享。TUI 在后台运行 Preflight，主线程接收事件并绘制进度，OneShot 直接向 stderr 报告。
 
-Settings 保留原始密钥配置。构造服务商时解析[实例凭据](design.md#服务商凭据)，目录请求由服务商自己认证。对话请求中 Craft 通过 `Serves<P>::headers(&self)` 取得认证头。当前 CLI 从 DeepSeek 目录克隆服务商用于静态 Flash 请求，两种请求共用同一份凭据。
+Settings 保留原始密钥配置。构造服务商时解析[实例凭据](design.md#服务商凭据)，目录请求由服务商自己认证。对话请求中 Craft 通过 `Serves<P>::headers(&self)` 取得认证头。模型携带目录中克隆出的服务商，两种请求共用同一份凭据。
 
 ### 模型目录的目标类型
 
-[目录层](../src/catalog.rs)已实现 `Catalogs`、`Catalog<V>` 和 `Model<V>`。`CatalogProvider` 给参与目录加载的服务商绑定固定的 `ProviderId`，用于选择缓存文件和核对文件归属。当前请求仍使用静态模型。接入[模型目录与预设](design.md#模型目录与预设)时删除静态模型家族枚举和 `ModelFor<V>`。保留服务商和协议各自的 Rust 类型。配置里的 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
+[目录层](../src/catalog.rs)已实现 `Catalogs`、`Catalog<V>` 和 `Model<V>`。`CatalogProvider` 给参与目录加载的服务商绑定固定的 `ProviderId`，用于选择缓存文件和核对文件归属。服务商和协议保留各自的 Rust 类型。 `ProviderId`、`ProtocolId` 用于运行时选择，模型 ID 保留为字符串。
 
 - Shiomi 共享各服务商的 `Catalog<V>`。目录持有服务商实例、上次成功更新时间和 `ModelInfo` 列表。条目保留原始 ID 及可选的名称、描述和发布时间。
 - `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，克隆服务商时通过 `Arc<str>` 共享凭据。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。
-- `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。空会话选择成功时同步更新执行器和 Program 的 Binding。未选择时允许浏览设置，不构造虚假模型或发起请求。
+- `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。当前 CLI 按 Engine 生成 Program 的 Binding。接入预设后，空会话选择成功时需同步更新执行器和 Binding，未选择时允许浏览设置。
 
 ```rust
 pub enum Engine {
@@ -130,7 +130,7 @@ pub enum Engine {
 
 枚举定义本身不会检查 `Serves<P>`。每个变体将协议与模型一起交给要求 `P: Protocol, V: Serves<P>` 的泛型请求函数，编译器在分派处检查组合。构造 Engine 时按服务商匹配可选协议，同时处理默认值和不支持的组合，无需另列 `PROTOCOLS`。只声明端点的 Responses 和 Interactions 暂不进入 Engine。
 
-Session 持有当前推理等级。发起时写入 Launch，同轮所有 Burn 使用这份值。将 `Serves<P>` 的映射改为 `fn reasoning(model: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning`，关联类型保留 `Serialize`，去掉强制的 `From<Reasoning>`。适配器可按模型处理差异，也可复用已有转换。
+Session 持有当前推理等级。发送时捕获本轮参数，[Flight::fly](../src/flight.rs) 将等级写入 Launch，同轮所有 Burn 使用这份值。`Serves<P>` 通过 `fn reasoning(model: &Model<Self>, reasoning: Reasoning) -> Self::Reasoning` 映射推理意图，关联类型只要求 `Serialize`。适配器可按模型处理差异，也可复用已有转换。
 
 ## 从字节到一次 Burn
 
