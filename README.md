@@ -2,9 +2,9 @@
 
 > 看不同的水映同一朵 Sakura
 
-Shiomi 是用 Rust 编写的个人 AI Agent 运行时。你可以在终端里与模型对话，逐项审批它提出的文件操作，也可以回到过去，修改自己的提问或模型的回答，沿着修订后的历史继续对话。
+Shiomi 是用 Rust 编写的个人 AI Agent 运行时，支持多服务商、多协议接入。你可以逐项审批模型提出的工具调用，也可以回到过去，修改自己的提问或模型的回答，沿着修订后的历史继续对话。
 
-Shiomi 提供交互式终端（TUI）和管道输入（OneShot）两种入口，共用同一套执行逻辑。它能从七家服务商加载模型目录，通过三种流式协议对话，内置取时和文件操作共十个工具。
+不同前端可以共用同一套会话管理、历史编辑和工具执行逻辑。服务商与协议独立建模，同一协议的实现可以供多家服务商复用。新增工具通过类型化接口注册，沿用已有的审批和结果回传机制。
 
 ## 一次可以改写的工具对话
 
@@ -28,6 +28,20 @@ Agent   我先查一下时间。
 - **下一次请求里**模型能看到修订后的正文和读取结果。若你再问「文件还在吗」，它需要重新检查磁盘才能确认现状。
 
 这条路径有[本地 HTTP 回环测试](src/frontend/tests/http.rs)覆盖。测试同时检查界面收到的事件、实际文件变化、保留的历史，以及编辑后发给模型的请求。
+
+## 当前实现
+
+- **前端**　[TUI](src/frontend/tui.rs) 提供交互式终端，支持多轮对话、历史编辑和人工审批。[OneShot](src/frontend/one_shot.rs) 从标准输入读取一次提问，流式输出回答，可接入命令行管道。
+- **模型接入**　支持加载七家服务商的模型目录。[Engine](src/engine.rs) 已接入三种流式协议，共九种服务商与协议组合，见下表。
+- **内置工具**　共十个，包括 `get_time` 和[九个文件工具](docs/design.md#文件工具)，支持文本读写与精确替换、文件删除、目录浏览与增删、路径移动和复制。
+
+| 协议 | 服务商 |
+| --- | --- |
+| [Messages](src/protocol/messages.rs) | DeepSeek、Anthropic、Xiaomi |
+| [Chat Completions](src/protocol/chat_completions.rs) | DeepSeek、OpenAI、OpenRouter、xAI、Xiaomi |
+| [Generate Content](src/protocol/generate_content.rs) | Google |
+
+各家的模型列表均有[实测记录](docs/implementation.md#2026-12-22-模型列表实测)。取时、写入、读回和删除文件的完整流程已在 DeepSeek 和 Google 的真实模型上验证。
 
 ## 快速开始
 
@@ -101,19 +115,11 @@ Program                         会话历史与服务商、协议、模型绑定
 
 全局设置决定工具是否启用，启用后默认询问。会话可以覆盖全局策略，用户也可以只对某次调用作决定。[审批草稿](src/app/approval.rs)统一提交后，获准项按模型输出顺序串行执行。即使调用被拒绝、参数无效或工具执行失败，也会产生配对结果供模型继续处理。每轮最多完成 20 次模型响应。
 
-内置工具覆盖取时、文本读写与精确替换、文件删除、目录浏览与增删、路径移动和复制。覆盖合并目录时保留目标独有的条目，中途失败会报告已完成的操作。详见[文件工具与合并规则](docs/design.md#文件工具)。
-
 ### 运行时选型，编译时检查协议组合
 
 [Catalog<V>](src/catalog.rs) 从服务商目录按原始 ID 解析模型。[Engine](src/engine.rs) 根据用户选择分派到泛型请求函数，由 `V: Serves<P>` 和 `P: Protocol` 约束服务商与协议的组合。服务商处理端点、认证和推理参数映射，协议负责把同一份本地历史转换成各自的报文。
 
-| 已接入的协议 | Engine 中的服务商 |
-| --- | --- |
-| [Messages](src/protocol/messages.rs) | DeepSeek、Anthropic、Xiaomi |
-| [Chat Completions](src/protocol/chat_completions.rs) | DeepSeek、OpenAI、OpenRouter、xAI、Xiaomi |
-| [Generate Content](src/protocol/generate_content.rs) | Google |
-
-启动时并行加载七家模型目录，各自缓存。某家刷新失败时可回退到上次成功的目录。全部返回后逐项校验预设，单个失效预设不会阻塞其他有效选择。
+启动时并行加载各家服务商的模型目录，分别缓存。某家刷新失败时可回退到上次成功的目录。全部返回后逐项校验预设，单个失效预设不会阻塞其他有效选择。
 
 ## 验证与当前边界
 
@@ -129,10 +135,8 @@ cargo test --locked --all-targets
 | [流式响应与执行循环](src/flight/tests.rs) | 参数截断、断流、中止时机、批量执行顺序和步数上限 |
 | [文件工具](src/tool/files/tests.rs) | 分页读取、重叠匹配、路径别名、合并中途失败后的磁盘状态 |
 | [TUI 按键与渲染](src/frontend/tui/tests.rs) | 审批草稿、历史编辑、重试、选型和推理等级切换 |
-| [HTTP 回环](src/frontend/tests/http.rs) | 三种协议的流式事件、调用与结果配对、编辑后的请求重建 |
-| [目录与选型](src/catalog/tests.rs) | 缓存回退、模型身份、九种 Engine 组合与推理参数序列化 |
-
-七家服务商的模型列表均有[实测记录](docs/implementation.md#2026-12-22-模型列表实测)。使用 DeepSeek 和 Google 的真实模型，已验证取时、写入、读回和删除文件的完整流程。九种组合的线上验证程度不同，目录命中也不保证账号有调用权限。Anthropic 的 Messages 请求目前缺少[官方要求](https://platform.claude.com/docs/en/api/overview)的 `anthropic-version` 头。
+| [HTTP 回环](src/frontend/tests/http.rs) | 各协议的流式事件、调用与结果配对、编辑后的请求重建 |
+| [目录与选型](src/catalog/tests.rs) | 缓存回退、模型身份、服务商与协议组合、推理参数序列化 |
 
 当前 CLI 每次启动创建一个内存会话，退出后不会保存对话。每次请求从保留的历史重建上下文，尚无自动压缩或跨会话记忆。已有历史的会话暂不支持切换模型。文件工具操作本机路径，尚无附件上传、Skills、Shell 或 MCP 支持。
 
