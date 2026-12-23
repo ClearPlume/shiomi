@@ -4,15 +4,12 @@ use crate::frontend::one_shot::OneShot;
 use crate::frontend::session::{Fly, Session};
 use crate::frontend::tui::Tui;
 use clap::{Parser, ValueEnum};
-use shiomi::engine::Engine;
 use shiomi::error::Error;
 use shiomi::flight::{Craft, Pilot};
-use shiomi::program::Program;
 use shiomi::program::launch::Environment;
 use shiomi::program::launch::Launch;
-use shiomi::provider::ProviderId;
+use shiomi::program::{Binding, Program};
 use shiomi::request::Reasoning;
-use shiomi::store::Opened;
 
 fn main() {
     if let Err(err) = run() {
@@ -34,8 +31,9 @@ struct Cli {
     #[arg(long)]
     cwd: Option<std::path::PathBuf>,
 
-    #[arg(value_enum, default_value_t = Reasoning::Default)]
-    reasoning: Reasoning,
+    /// Optional reasoning level overriding the startup preset.
+    #[arg(value_enum)]
+    reasoning: Option<Reasoning>,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -65,30 +63,28 @@ fn run() -> Result<(), Error> {
     }
 }
 
-fn start(app: shiomi::app::Shiomi, reasoning: Reasoning, cwd: Option<std::path::PathBuf>) -> Result<Session<impl Fly>, Error> {
-    let catalogs = app.catalogs().ok_or_else(|| Error::Session("尚未加载模型目录".into()))?;
-    let engine = Engine::resolve(catalogs, ProviderId::DeepSeek, "deepseek-flash", None)?;
-    let craft = Craft::new(engine, app);
-    session(craft.binding(), craft, reasoning, cwd)
-}
-
-fn session<F: Fly>(
-    binding: shiomi::program::Binding,
-    fly: F,
-    reasoning: Reasoning,
-    cwd: Option<std::path::PathBuf>,
-) -> Result<Session<F>, Error> {
-    let mut session = Session::open(Opened::Live(Program::new(binding)), fly)?;
-    session.set_reasoning(reasoning)?;
+fn start(app: shiomi::app::Shiomi, reasoning: Option<Reasoning>, cwd: Option<std::path::PathBuf>) -> Result<Session<Craft>, Error> {
+    let preset = app.default_preset();
+    let mut session = Session::unselected(app.clone(), preset.as_ref().err().map(ToString::to_string))?;
+    if let Ok(preset) = preset {
+        session.select(preset.engine.clone(), startup_reasoning(reasoning, preset.reasoning))?;
+    }
     if let Some(cwd) = cwd {
         session.set_cwd(&cwd)?;
     }
     Ok(session)
 }
 
+fn startup_reasoning(explicit: Option<Reasoning>, configured: Reasoning) -> Reasoning {
+    explicit.unwrap_or(configured)
+}
+
 impl Fly for Craft {
     fn app(&self) -> shiomi::app::Shiomi {
         self.app().clone()
+    }
+    fn binding(&self) -> Binding {
+        self.binding()
     }
     fn fly<T: Pilot>(
         &self,
@@ -111,8 +107,24 @@ fn home_and_cwd_are_independent_for_both_frontends() {
         let cli = Cli::try_parse_from(["shiomi", shell, "--home", "instance"]).unwrap();
         assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("instance")));
         assert!(cli.cwd.is_none());
-        assert_eq!(cli.reasoning, Reasoning::Default);
+        assert_eq!(cli.reasoning, None);
         let explicit = Cli::try_parse_from(["shiomi", shell, "none"]).unwrap();
-        assert_eq!(explicit.reasoning, Reasoning::None);
+        assert_eq!(explicit.reasoning, Some(Reasoning::None));
+        let explicit_default = Cli::try_parse_from(["shiomi", shell, "default"]).unwrap();
+        assert_eq!(explicit_default.reasoning, Some(Reasoning::Default));
+    }
+}
+
+#[test]
+fn positional_reasoning_overrides_the_preset_even_when_explicitly_default() {
+    for shell in ["tui", "one-shot"] {
+        let resolve = |args: &[&str], configured| {
+            let cli = Cli::try_parse_from(["shiomi", shell].into_iter().chain(args.iter().copied())).unwrap();
+            startup_reasoning(cli.reasoning, configured)
+        };
+        assert_eq!(resolve(&[], Reasoning::Max), Reasoning::Max);
+        assert_eq!(resolve(&["default"], Reasoning::Max), Reasoning::Default);
+        assert_eq!(resolve(&["none"], Reasoning::Max), Reasoning::None);
+        assert_eq!(resolve(&[], Reasoning::Default), Reasoning::Default);
     }
 }

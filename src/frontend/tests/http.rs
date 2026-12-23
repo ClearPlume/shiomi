@@ -54,13 +54,6 @@ impl<P: Protocol> Loopback<P> {
         std::fs::remove_dir_all(dir).unwrap();
         Self(app, protocol, model)
     }
-    fn binding(&self) -> Binding {
-        Binding {
-            provider: Local::NAME.into(),
-            protocol: P::NAME.into(),
-            model: self.2.id().into(),
-        }
-    }
 }
 impl<P: Protocol + Send + Sync + 'static> Fly for Loopback<P>
 where
@@ -68,6 +61,13 @@ where
 {
     fn app(&self) -> Shiomi {
         self.0.clone()
+    }
+    fn binding(&self) -> Binding {
+        Binding {
+            provider: Local::NAME.into(),
+            protocol: P::NAME.into(),
+            model: self.2.id().into(),
+        }
     }
     fn fly<T: Pilot>(
         &self,
@@ -136,9 +136,13 @@ where
     let server = listener.try_clone().unwrap();
     let worker = thread::spawn(move || std::array::from_fn::<_, 6, _>(|_| reply(&server, sse)));
     let craft = Loopback::new(app.clone(), protocol, listener.local_addr().unwrap(), model);
-    let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
+    let mut session = Session::unselected(app.clone(), None).unwrap();
+    session.bind(craft, Reasoning::Low).unwrap();
+    let binding = session.program().binding.as_ref().unwrap();
+    assert_eq!(binding.protocol, P::NAME);
+    assert_eq!(binding.provider, Local::NAME);
+    assert_eq!(binding.model, model);
 
-    session.set_reasoning(Reasoning::Low).unwrap();
     session.send("问题".into(), None).unwrap();
     let mut visible = String::new();
     while session.busy() {
@@ -206,6 +210,11 @@ where
     session.set_cwd(&a.home).unwrap();
     send(&mut session, "编辑", Some(1));
     let [initial, next, _, fourth, retry, edited] = worker.join().unwrap();
+    let binding = session.program().binding.as_ref().unwrap();
+    assert_eq!(session.program().launches[0].model, binding.model);
+    if let Some(request_model) = initial.get("model") {
+        assert_eq!(request_model, &binding.model);
+    }
     assert_eq!(session.program().launches[0].reasoning, Reasoning::Low);
     assert_eq!(session.program().launches[1].reasoning, Reasoning::None);
     if retry.get("contents").is_some() {
@@ -339,7 +348,10 @@ fn one_shot_messages_with_piped_input() {
             address,
             "deepseek-flash",
         );
-        let result = crate::session(craft.binding(), craft, Reasoning::Low, cli.cwd).and_then(|session| crate::OneShot::new(session).run());
+        let mut session = Session::unselected(craft.app(), None).unwrap();
+        session.bind(craft, Reasoning::Low).unwrap();
+        session.set_cwd(&cli.cwd.unwrap()).unwrap();
+        let result = OneShot::new(session).run();
         if let Err(error) = result {
             eprintln!("Error: {error}");
             std::process::exit(1);
@@ -483,7 +495,7 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
     fs::write(home.join("test.txt"), "home").unwrap();
     let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
     let craft = Loopback::new(app, Messages, address, "local");
-    let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
+    let mut session = Session::open(Opened::Live(Program::new(craft.binding())), Executor::ready(craft)).unwrap();
     session.set_cwd(&cwd).unwrap();
     session.interactive = true;
     session.send("检查时间并验证文件操作".into(), None).unwrap();
@@ -562,7 +574,7 @@ fn parallel_calls_round_trip_after_edit() {
         let app = Shiomi::open(home.clone(), shiomi::tool::builtins()).unwrap();
         let specs = app.specs();
         let craft = Loopback::new(app, protocol, listener.local_addr().unwrap(), "local");
-        let mut session = Session::open(Opened::Live(Program::new(craft.binding())), craft).unwrap();
+        let mut session = Session::open(Opened::Live(Program::new(craft.binding())), Executor::ready(craft)).unwrap();
         session.interactive = true;
         session.set_reasoning(Reasoning::Medium).unwrap();
         session.send("两次".into(), None).unwrap();

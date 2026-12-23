@@ -1,5 +1,5 @@
 use super::one_shot::OneShot;
-use super::session::{Fly, Session};
+use super::session::{Executor, Fly, Session};
 use chrono::Local;
 use serde_json::{Value, json};
 use shiomi::error::Error;
@@ -26,6 +26,9 @@ pub(super) fn test_app() -> shiomi::app::Shiomi {
 impl Fly for Mock {
     fn app(&self) -> shiomi::app::Shiomi {
         self.1.clone()
+    }
+    fn binding(&self) -> Binding {
+        program().binding.unwrap()
     }
     fn fly<T: Pilot>(
         &self,
@@ -108,13 +111,58 @@ pub(super) fn session(opened: Opened) -> (Session<Mock>, Receiver<(Value, String
 
 pub(super) fn session_with_app(opened: Opened, app: shiomi::app::Shiomi) -> (Session<Mock>, Receiver<(Value, String)>) {
     let (tx, rx) = mpsc::channel();
-    (Session::open(opened, Mock(tx, app)).unwrap(), rx)
+    (Session::open(opened, Executor::ready(Mock(tx, app))).unwrap(), rx)
 }
 
 fn finish(s: &mut Session<Mock>) {
     while s.busy() {
         s.next_delta(true).unwrap();
     }
+}
+
+#[test]
+fn binding_an_empty_session_preserves_workspace_and_guards_other_states() {
+    use shiomi::app::Policy;
+    use shiomi::request::Reasoning;
+
+    let app = test_app();
+    let (tx, _rx) = mpsc::channel();
+    let fly = || Mock(tx.clone(), app.clone());
+    let mut session = Session::unselected(app.clone(), Some("找不到默认预设".into())).unwrap();
+    let cwd = std::env::temp_dir();
+    session.set_cwd(&cwd).unwrap();
+    session.overrides.insert("get_time".into(), Policy::Allow);
+    assert!(json!(session.program()).get("binding").is_none());
+    assert!(session.send("问".into(), None).unwrap_err().to_string().contains("找不到默认预设"));
+    assert!(!session.busy());
+
+    session.bind(fly(), Reasoning::Max).unwrap();
+    assert!(session.model_issue().is_none());
+    assert_eq!(json!(session.program())["binding"], json!(fly().binding()));
+    assert_eq!(session.environment().cwd, cwd);
+    assert_eq!(session.overrides["get_time"], Policy::Allow);
+
+    session.send("问".into(), None).unwrap();
+    assert_eq!(session.bind(fly(), Reasoning::None).unwrap_err().to_string(), "响应尚未结束");
+    finish(&mut session);
+    assert_eq!(session.program().launches[0].reasoning, Reasoning::Max);
+    assert_eq!(
+        session.bind(fly(), Reasoning::None).unwrap_err().to_string(),
+        "已有历史的会话不能切换模型"
+    );
+
+    let mut read_only = Session::open(
+        Opened::ReadOnly(
+            program(),
+            Mismatch::Model {
+                stored: "old".into(),
+                current: "new".into(),
+            },
+        ),
+        Executor::ready(fly()),
+    )
+    .unwrap();
+    assert_eq!(read_only.bind(fly(), Reasoning::None).unwrap_err().to_string(), "会话只读");
 }
 
 #[test]
@@ -333,6 +381,9 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
         fn app(&self) -> Shiomi {
             test_app()
         }
+        fn binding(&self) -> Binding {
+            program().binding.unwrap()
+        }
         fn fly<T: Pilot>(
             &self,
             _: &Program,
@@ -359,7 +410,7 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
         }
     }
     let (tx, rx) = mpsc::channel();
-    let mut session = Session::open(Opened::Live(program()), Waiting(tx)).unwrap();
+    let mut session = Session::open(Opened::Live(program()), Executor::ready(Waiting(tx))).unwrap();
     session.interactive = true;
     session.send("test".into(), None).unwrap();
     session.next_delta(true).unwrap();
@@ -372,8 +423,8 @@ fn dropping_an_interactive_session_wakes_the_reviewer() {
 fn cwd_is_session_local_and_retry_takes_a_fresh_snapshot() {
     let app = test_app();
     let (tx, _rx) = mpsc::channel();
-    let mut first = Session::open(Opened::Live(program()), Mock(tx.clone(), app.clone())).unwrap();
-    let second = Session::open(Opened::Live(program()), Mock(tx, app.clone())).unwrap();
+    let mut first = Session::open(Opened::Live(program()), Executor::ready(Mock(tx.clone(), app.clone()))).unwrap();
+    let second = Session::open(Opened::Live(program()), Executor::ready(Mock(tx, app.clone()))).unwrap();
     let original = std::env::current_dir().unwrap();
     let home = app.home().unwrap();
     assert!(first.set_cwd(&home.join("missing")).is_err());

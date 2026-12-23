@@ -1,4 +1,5 @@
 use super::*;
+use crate::frontend::session::Executor;
 use crate::frontend::tests::{program, session};
 use ratatui::{
     Terminal,
@@ -254,7 +255,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
     let path = home.join("settings.toml");
     let app = Shiomi::open(home.clone(), vec![RegisteredTool::new(GetTime)]).unwrap();
     let craft = Loopback::new(app.clone(), Messages, address, "local");
-    let mut tui = Tui::new(Session::open(Opened::Live(program()), craft).unwrap());
+    let mut tui = Tui::new(Session::open(Opened::Live(program()), Executor::ready(craft)).unwrap());
     press(&mut tui, "/tools".chars().map(Char));
     assert!(screen(&mut tui).contains("/tools"));
     fs::create_dir(&path).unwrap();
@@ -529,4 +530,27 @@ fn startup_summary_is_only_visible_before_the_first_message() {
     let (history, directive) = seen.try_recv().unwrap();
     assert_eq!(directive, "问");
     assert_eq!(history, serde_json::json!([]));
+}
+
+#[test]
+fn startup_without_a_model_keeps_the_draft_and_allows_browsing_settings() {
+    let home = std::env::temp_dir().join(format!("shiomi-tui-no-model-{}", std::process::id()));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(home.join("system")).unwrap();
+    let app = shiomi::app::Shiomi::open(home.clone(), vec![]).unwrap();
+    let mut tui = Tui::new(crate::start(app, None, None).unwrap());
+    assert!(screen(&mut tui).contains("未选择模型·未配置默认预设"));
+
+    press(&mut tui, [Char('/'), Char('t'), Enter]);
+    assert!(tui.mode == Mode::Tools);
+    press(&mut tui, [Esc, Char('/'), Char('s'), Enter]);
+    assert!(matches!(tui.mode, Mode::System(_)));
+    press(&mut tui, [Esc, Char('问'), Enter]);
+    assert_eq!(tui.textarea.lines(), ["问"]);
+    assert!(tui.hint.as_ref().unwrap().0.contains("未配置默认预设"));
+    assert!(tui.messages.is_empty());
+    assert!(tui.session.program().binding.is_none());
+    assert!(tui.session.program().launches.is_empty());
+    assert!(!tui.session.busy());
+    std::fs::remove_dir_all(home).unwrap();
 }

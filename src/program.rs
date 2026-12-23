@@ -5,9 +5,10 @@ use std::path::PathBuf;
 pub mod content;
 pub mod launch;
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Program {
-    pub binding: Binding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<Binding>,
     pub launches: Vec<Launch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PathBuf>,
@@ -23,9 +24,8 @@ pub struct Binding {
 impl Program {
     pub fn new(binding: Binding) -> Self {
         Self {
-            binding,
-            launches: Vec::new(),
-            origin: None,
+            binding: Some(binding),
+            ..Self::default()
         }
     }
 }

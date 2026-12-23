@@ -1,12 +1,13 @@
 use super::relay::{Approval, Event, Flight, Relay};
 use shiomi::app::{Policy, Shiomi, approval::Batch};
+use shiomi::engine::Engine;
 use shiomi::error::Error;
-use shiomi::flight::Pilot;
 use shiomi::flight::response::Delta;
-use shiomi::program::Program;
+use shiomi::flight::{Craft, Pilot};
 use shiomi::program::content::Content;
 use shiomi::program::launch::Environment;
 use shiomi::program::launch::{Landing, Launch};
+use shiomi::program::{Binding, Program};
 use shiomi::request::Reasoning;
 use shiomi::store::{Mismatch, Opened};
 use std::collections::BTreeMap;
@@ -17,15 +18,34 @@ pub struct Session<F> {
     reasoning: Reasoning,
     program: Arc<Program>,
     read_only: Option<Mismatch>,
-    fly: Arc<F>,
+    executor: Executor<F>,
     flight: Option<Flight>,
     pub(super) overrides: BTreeMap<String, Policy>,
     approval: Option<Approval>,
     pub(super) interactive: bool,
 }
 
+pub(super) enum Executor<F> {
+    Unselected { app: Shiomi, reason: String },
+    Ready(Arc<F>),
+}
+
+impl<F: Fly> Executor<F> {
+    pub(super) fn ready(fly: F) -> Self {
+        Self::Ready(Arc::new(fly))
+    }
+
+    fn app(&self) -> Shiomi {
+        match self {
+            Self::Unselected { app, .. } => app.clone(),
+            Self::Ready(fly) => fly.app(),
+        }
+    }
+}
+
 pub trait Fly: Send + Sync + 'static {
     fn app(&self) -> Shiomi;
+    fn binding(&self) -> Binding;
     fn fly<T: Pilot>(
         &self,
         program: &Program,
@@ -37,23 +57,50 @@ pub trait Fly: Send + Sync + 'static {
 }
 
 impl<F: Fly> Session<F> {
-    pub fn open(opened: Opened, fly: F) -> Result<Self, Error> {
+    pub(super) fn open(opened: Opened, executor: Executor<F>) -> Result<Self, Error> {
         let (program, read_only) = match opened {
             Opened::Live(program) => (program, None),
             Opened::ReadOnly(program, mismatch) => (program, Some(mismatch)),
         };
 
         Ok(Self {
-            environment: fly.app().environment()?,
+            environment: executor.app().environment()?,
             reasoning: Reasoning::Default,
             program: Arc::new(program),
             read_only,
-            fly: Arc::new(fly),
+            executor,
             flight: None,
             overrides: BTreeMap::new(),
             approval: None,
             interactive: false,
         })
+    }
+
+    pub fn unselected(app: Shiomi, reason: Option<String>) -> Result<Self, Error> {
+        let executor = Executor::Unselected {
+            app,
+            reason: reason.unwrap_or_else(|| "尚未选择模型".into()),
+        };
+        Self::open(Opened::Live(Program::default()), executor)
+    }
+
+    pub(super) fn bind(&mut self, fly: F, reasoning: Reasoning) -> Result<(), Error> {
+        if !self.program.launches.is_empty() {
+            return Err(Error::Session("已有历史的会话不能切换模型".into()));
+        }
+        let binding = fly.binding();
+        self.set_reasoning(reasoning)?;
+        // set_reasoning checked that the Session has exclusive access to the history.
+        Arc::get_mut(&mut self.program).unwrap().binding = Some(binding);
+        self.executor = Executor::ready(fly);
+        Ok(())
+    }
+
+    pub fn model_issue(&self) -> Option<&str> {
+        match &self.executor {
+            Executor::Unselected { reason, .. } => Some(reason),
+            Executor::Ready(_) => None,
+        }
     }
 
     pub fn environment(&self) -> &Environment {
@@ -89,7 +136,7 @@ impl<F: Fly> Session<F> {
     }
 
     pub fn app(&self) -> Shiomi {
-        self.fly.app()
+        self.executor.app()
     }
     pub fn aborted(&self) -> bool {
         self.flight.as_ref().is_some_and(Flight::aborted)
@@ -129,6 +176,10 @@ impl<F: Fly> Session<F> {
     }
 
     pub fn send(&mut self, directive: String, replace: Option<usize>) -> Result<(), Error> {
+        let fly = match &self.executor {
+            Executor::Unselected { reason, .. } => return Err(Error::Session(reason.clone())),
+            Executor::Ready(fly) => fly.clone(),
+        };
         let program = self.editable()?;
         if directive.is_empty() {
             return Err(Error::Session("输入为空".into()));
@@ -142,7 +193,6 @@ impl<F: Fly> Session<F> {
             return Err(Error::Session("上一轮请求失败，请先重试或编辑历史".into()));
         }
         let (relay, flight) = Relay::channel();
-        let fly = self.fly.clone();
         let environment = self.environment.clone();
         let reasoning = self.reasoning;
         let program = self.program.clone();
@@ -218,5 +268,12 @@ impl<F: Fly> Session<F> {
         launch.landing = Some((Landing::Stop, chrono::Local::now()));
         launches.truncate(turn + 1);
         Ok(())
+    }
+}
+
+impl Session<Craft> {
+    pub fn select(&mut self, engine: Engine, reasoning: Reasoning) -> Result<(), Error> {
+        let craft = Craft::new(engine, self.app());
+        self.bind(craft, reasoning)
     }
 }

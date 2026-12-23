@@ -14,6 +14,9 @@ impl<F: Fly> OneShot<F> {
     }
 
     pub fn run(mut self) -> Result<(), Error> {
+        if let Some(reason) = self.session.model_issue() {
+            return Err(Error::Session(reason.to_owned()));
+        }
         let stdin = io::stdin();
         if stdin.is_terminal() {
             let send = if cfg!(windows) { "Ctrl+Z，再按 Enter" } else { "Ctrl+D" };

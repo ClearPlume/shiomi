@@ -76,13 +76,11 @@ impl<F: Fly> Tui<F> {
         let mode = format!("{}{lock} {state}", self.mode).trim_end().to_owned();
         let mode = Line::from(vec!["[".into(), mode.cyan().bold(), "]".into()]);
 
-        let model_info = Line::from(vec![
-            self.session.program().binding.model.as_str().gray(),
-            " ".into(),
-            "via".gray(),
-            " ".into(),
-            self.session.program().binding.provider.as_str().gray(),
-        ]);
+        let model_info = if let Some(binding) = &self.session.program().binding {
+            Line::from(vec![binding.model.as_str().gray(), " via ".gray(), binding.provider.as_str().gray()])
+        } else {
+            Line::from("未选择模型".yellow())
+        };
 
         let title = if app_name.width() + mode.width() + model_info.width() + 2 <= usize::from(area.width) {
             Block::new().title(app_name).title(mode).title(model_info.right_aligned())
@@ -97,7 +95,11 @@ impl<F: Fly> Tui<F> {
 
     fn render_chat(&self, frame: &mut Frame, area: Rect) {
         if self.messages.is_empty() {
-            frame.render_widget(Paragraph::new(self.startup.clone()), area);
+            let mut lines = self.startup.clone();
+            if let Some(reason) = self.session.model_issue() {
+                lines.insert(0, Line::from(format!("未选择模型 · {reason}").yellow()));
+            }
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
             return;
         }
         let mut all_lines = vec![];
