@@ -144,7 +144,7 @@ fn failed_save_keeps_last_success_and_retry_clears_error() {
     });
 }
 
-fn engine_catalogs() -> Catalogs {
+pub(crate) fn engine_catalogs() -> Catalogs {
     fn catalog<V: CatalogProvider + Default>() -> Catalog<V> {
         Catalog {
             provider: V::default(),

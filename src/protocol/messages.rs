@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+#[derive(Clone)]
 pub struct Messages;
 
 #[derive(Deserialize)]

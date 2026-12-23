@@ -59,6 +59,7 @@ impl ProviderId {
     }
 }
 
+#[derive(Clone)]
 pub struct Model<V> {
     provider: V,
     id: String,
@@ -221,4 +222,4 @@ impl Catalogs {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

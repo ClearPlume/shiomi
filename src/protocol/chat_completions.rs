@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[derive(Clone)]
 pub struct ChatCompletions;
 
 #[derive(Default)]

@@ -8,6 +8,7 @@ use crate::tool::ToolSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[derive(Clone)]
 pub struct GenerateContent;
 
 impl Protocol for GenerateContent {

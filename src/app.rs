@@ -1,5 +1,7 @@
 pub mod approval;
 pub mod preflight;
+pub mod preset;
+use crate::app::preset::ResolvedPreset;
 use crate::error::Error;
 use crate::tool::{RegisteredTool, ToolSpec};
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,11 @@ fn read_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_preset: Option<String>,
+    // Validate each preset independently after the catalogs are available.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    presets: BTreeMap<String, toml::Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     providers: BTreeMap<crate::provider::ProviderId, ProviderSettings>,
     #[serde(default)]
@@ -96,6 +103,7 @@ struct Resources {
     settings: Mutex<Settings>,
     tools: Vec<RegisteredTool>,
     catalogs: Option<crate::catalog::Catalogs>,
+    presets: BTreeMap<String, Result<ResolvedPreset, String>>,
     running: RwLock<()>,
 }
 
@@ -105,6 +113,23 @@ pub struct Shiomi(Arc<Resources>);
 impl Shiomi {
     pub fn catalogs(&self) -> Option<&crate::catalog::Catalogs> {
         self.0.catalogs.as_ref()
+    }
+
+    pub fn presets(&self) -> &BTreeMap<String, Result<ResolvedPreset, String>> {
+        &self.0.presets
+    }
+
+    pub fn default_preset(&self) -> Result<&ResolvedPreset, Error> {
+        let settings = self.0.settings.lock().unwrap();
+        let name = settings
+            .default_preset
+            .as_deref()
+            .ok_or_else(|| Error::Session("未配置默认预设（default_preset）".into()))?;
+        match self.presets().get(name) {
+            Some(Ok(preset)) => Ok(preset),
+            Some(Err(reason)) => Err(Error::Session(format!("默认预设 {name:?} 无法使用 · {reason}"))),
+            None => Err(Error::Session(format!("找不到默认预设 {name:?}"))),
+        }
     }
 
     pub fn resolve_home(path: Option<PathBuf>) -> Result<PathBuf, Error> {

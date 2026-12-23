@@ -6,6 +6,7 @@ use crate::provider::{
     ProviderId, anthropic::Anthropic, deepseek::DS, google::Google, open_ai::OpenAI, open_router::OpenRouter, x_ai::xAI, xiaomi::Xiaomi,
 };
 
+#[derive(Clone)]
 pub enum Engine {
     DeepSeekMessages(Messages, Model<DS>),
     DeepSeekChat(ChatCompletions, Model<DS>),
