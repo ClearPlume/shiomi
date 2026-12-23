@@ -27,7 +27,7 @@ Chat Completions 和 Generate Content 已接入工具声明、流式调用组装
 
 [Engine](src/engine.rs) 已接入九种服务商与协议组合，Craft 按目录模型发起请求，Session 在发送时将推理等级写入 Launch。CLI 暂时从 DeepSeek 目录选择 `deepseek-flash` 和默认协议 Messages，缺少目录或 ID 时启动报错。未指定推理等级时使用 `Default`。下一步按[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)接入预设配置、默认选择与未选模型的启动路径，之后再做 /model、/preset、/think。只处理新会话选型，已有历史的会话切换模型暂缓。
 
-后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。讨论思考折叠、日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
+后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。TUI 执行过程整体折叠和多行文本编辑的光标移动仅记录为待办，暂不讨论设计或实施。后续讨论日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
 
 作者在本机整理了协议资料快照，位于 `%USERPROFILE%\Documents\证道拾遗\协议参考\2026-10-04`，不在仓库内。到具体协议实现时再按协议和主题查阅，注意区分快照日期与当前协议版本。
 
