@@ -1,3 +1,9 @@
+default_preset = "deepseek-flash"
+
+[presets.deepseek-flash]
+provider = "deepseek"
+model = "deepseek-flash"
+
 [providers.deepseek]
 api_key = "$DEEPSEEK_API_KEY"
 

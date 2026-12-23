@@ -20,7 +20,7 @@ Messages、Chat Completions 和 Generate Content 都可以在同一轮内处理�
 | 归属 | 职责 |
 | --- | --- |
 | Shiomi | 管理应用生命周期、全局设置和唯一一份已注册工具集合。将来的技能也由应用管理。 |
-| Settings | 读写全局 TOML，分别保存工具启用状态和默认执行策略。工具实例与运行时资源由工具集合管理。 |
+| Settings | 读写全局 TOML，保存服务商凭据配置、模型预设、默认选择、系统指令顺序和工具设置。工具实例与运行时资源由工具集合管理。 |
 | Session | 协调 Program、执行线程和前端交互。按工具名持有当前会话的可选策略覆盖，未覆盖时读取当前全局策略。 |
 | Craft | 通过当前服务商、协议和模型发起请求，访问全局工具，控制整个 Launch 的执行。 |
 | Program | 保存 Binding 和历史。Binding 记录服务商、协议、模型，供恢复会话时判断兼容性。 |
@@ -102,9 +102,9 @@ pub trait Tool {
 
 [Provider::models](../src/provider.rs) 返回 `Result<Vec<ModelInfo>, Error>`。每家负责列表地址、认证、响应解析和必要的翻页。任一页失败就返回错误。响应格式一致的服务商可复用 [私有函数](../src/provider/models.rs)。目录层只接收完整列表，不接触分页游标。`ProviderId` 用于标识服务商，不负责分派响应解析。
 
-[Preflight](../src/app/preflight.rs) 解析实例设置、确保系统指令入口存在，再并行准备各家目录。每家完成立即报告结果，全部完成后将目录交给 Shiomi 共享。TUI 在后台运行 Preflight，主线程接收事件并绘制进度，OneShot 直接向 stderr 报告。
+[Preflight](../src/app/preflight.rs) 解析实例设置、确保系统指令入口存在，再并行准备各家目录。每家完成立即报告结果，全部完成后用 [Engine::resolve](../src/engine.rs) 逐项校验预设。每项独立记录结果，失效的预设不妨碍其他项使用。TUI 在后台运行 Preflight，主线程接收事件并绘制进度，OneShot 直接向 stderr 报告。
 
-Settings 保留原始密钥配置。构造服务商时解析[实例凭据](design.md#服务商凭据)，目录请求由服务商自己认证。对话请求中 Craft 通过 `Serves<P>::headers(&self)` 取得认证头。模型携带目录中克隆出的服务商，两种请求共用同一份凭据。
+Settings 保留原始密钥配置和每项预设的 TOML 值。预设字段在目录就绪后分别解析，某项字段拼写或取值错误时，保存工具和系统设置也会保留这一项。TOML 语法错误仍会阻止实例启动。构造服务商时解析[实例凭据](design.md#服务商凭据)，目录请求由服务商自己认证。对话请求中 Craft 通过 `Serves<P>::headers(&self)` 取得认证头。模型携带目录中克隆出的服务商，两种请求共用同一份凭据。
 
 ### 模型目录的目标类型
 
@@ -112,7 +112,7 @@ Settings 保留原始密钥配置。构造服务商时解析[实例凭据](desig
 
 - Shiomi 共享各服务商的 `Catalog<V>`。目录持有服务商实例、上次成功更新时间和 `ModelInfo` 列表。条目保留原始 ID 及可选的名称、描述和发布时间。
 - `Catalog<V>::resolve` 在本家目录中查找 ID，命中才构造 `Model<V>`。模型持有 ID 和实际的 `V`，克隆服务商时通过 `Arc<str>` 共享凭据。构造权限留在目录内，预设和缓存都不能直接反序列化成已校验的模型。
-- `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。当前 CLI 按 Engine 生成 Program 的 Binding。接入预设后，空会话选择成功时需同步更新执行器和 Binding，未选择时允许浏览设置。
+- `Craft` 持有 Shiomi 句柄和 `Engine`，继续负责 Launch 与工具循环。`Engine` 用枚举容纳不同的协议和模型组合。空会话选定模型后，Session 用同一个 Engine 创建 Craft 并生成 Program 的 Binding。未选模型时可通过 Shiomi 浏览设置，发送在创建工作线程前被拦截。
 
 ```rust
 pub enum Engine {

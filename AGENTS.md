@@ -25,7 +25,7 @@ Chat Completions 和 Generate Content 已接入工具声明、流式调用组装
 
 [模型目录与预设](docs/design.md#模型目录与预设)已完成七家列表实测与 `Provider::models`。各家自行认证、解析和翻页，只交付完整的 `Vec<ModelInfo>`。[Preflight](src/app/preflight.rs) 已接入 TUI 和 OneShot，启动时读取实例配置、准备指令入口、并行加载[目录与缓存](src/catalog.rs)。`[providers.<provider>].api_key` 支持明文和 `$变量名`，省略或留空时不读取环境变量，视为未配置。服务商持有解析后的凭据，保存设置时保留原始配置。
 
-[Engine](src/engine.rs) 已接入九种服务商与协议组合，Craft 按目录模型发起请求，Session 在发送时将推理等级写入 Launch。CLI 暂时从 DeepSeek 目录选择 `deepseek-flash` 和默认协议 Messages，缺少目录或 ID 时启动报错。未指定推理等级时使用 `Default`。下一步按[实施与验收步骤](docs/implementation.md#模型目录与预设的实施与验收)接入预设配置、默认选择与未选模型的启动路径，之后再做 /model、/preset、/think。只处理新会话选型，已有历史的会话切换模型暂缓。
+[Engine](src/engine.rs) 已接入九种服务商与协议组合，Craft 按目录模型发起请求，Session 在发送时将推理等级写入 Launch。Preflight 等全部目录返回后逐项校验预设。CLI 按 `default_preset` 选择，推理等级依次取显式位置参数、预设配置、`Default`。没有可用默认预设时，OneShot 在读 stdin 前报错退出，TUI 可浏览设置但不能发送。见[默认预设验收](docs/implementation.md#默认预设验收)。下一步做 `/model`、`/preset`、`/think`。只处理新会话选型，已有历史的会话切换模型暂缓。
 
 后续待办见[工具阶段之后](docs/implementation.md#工具阶段之后)。TUI 执行过程整体折叠和多行文本编辑的光标移动仅记录为待办，暂不讨论设计或实施。后续讨论日志与请求排查，并规划会话持久化。分享导出初步考虑 TXT 和 JSON，恢复旧会话继续对话留待后续。
 
