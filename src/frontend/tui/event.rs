@@ -4,6 +4,7 @@ use crate::frontend::tui::hint::HintLevel;
 use crate::frontend::tui::{Mode, Tui, styled_textarea};
 use arboard::Clipboard;
 use chrono::Local;
+use clap::ValueEnum;
 use ratatui::crossterm::event;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui_textarea::TextArea;
@@ -38,6 +39,19 @@ impl<F: Fly> Tui<F> {
         }
         match self.mode {
             Mode::Tools => self.manage(key),
+            Mode::Think(index) => match key.code {
+                KeyCode::Esc => self.mode = Mode::Insert,
+                KeyCode::Up => self.mode = Mode::Think(index.saturating_sub(1)),
+                KeyCode::Down => self.mode = Mode::Think((index + 1).min(super::THINK.len() - 1)),
+                KeyCode::Enter => match self.session.set_reasoning(super::THINK[index]) {
+                    Ok(()) => {
+                        self.hint = None;
+                        self.mode = Mode::Insert;
+                    }
+                    Err(e) => self.hint(e, HintLevel::Error),
+                },
+                _ => {}
+            },
             Mode::System(_) => self.manage_system(key),
             Mode::Approve => self.approve(key),
             Mode::Note(_) => self.edit_mode(key),
@@ -90,6 +104,7 @@ impl<F: Fly> Tui<F> {
         self.hint = None;
         match name {
             "/tools" => self.mode = Mode::Tools,
+            "/think" => self.mode = Mode::Think(super::THINK.iter().position(|r| *r == self.session.reasoning()).unwrap_or(0)),
             "/system" => match super::system::SystemPage::open(&self.session.app()) {
                 Ok(page) => self.mode = Mode::System(page),
                 Err(e) => self.hint(e, HintLevel::Error),
@@ -98,13 +113,44 @@ impl<F: Fly> Tui<F> {
         }
     }
 
+    fn apply_think_command(&mut self, input: &str) -> bool {
+        let mut words = input.split_whitespace().skip(1);
+        let Some(level) = words.next() else {
+            self.open_command("/think");
+            return true;
+        };
+        if words.next().is_some() {
+            self.hint("/think 只接受一个等级", HintLevel::Error);
+            return false;
+        }
+        let Ok(reasoning) = shiomi::request::Reasoning::from_str(level, true) else {
+            self.hint("无效的推理等级", HintLevel::Error);
+            return false;
+        };
+        match self.session.set_reasoning(reasoning) {
+            Ok(()) => {
+                self.hint = None;
+                true
+            }
+            Err(e) => {
+                self.hint(e, HintLevel::Error);
+                false
+            }
+        }
+    }
+
     fn command_key(&mut self, key: KeyEvent) {
         let mut command = self.command.take().unwrap();
         match key.code {
             KeyCode::Esc => return,
             KeyCode::Enter | KeyCode::Tab => {
-                let (name, _) = super::commands(&command).nth(self.command_index).unwrap();
-                self.open_command(name);
+                if super::think_args(&command) {
+                    if key.code != KeyCode::Enter || !self.apply_think_command(&command) {
+                        self.command = Some(command);
+                    }
+                } else if let Some((name, _)) = super::commands(&command).nth(self.command_index) {
+                    self.open_command(name);
+                }
                 return;
             }
             KeyCode::Up => self.command_index = self.command_index.saturating_sub(1),
@@ -116,6 +162,10 @@ impl<F: Fly> Tui<F> {
                 }
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => command.push(c),
+            _ if super::think_args(&command) => {
+                self.command = Some(command);
+                return;
+            }
             _ => {
                 self.textarea.insert_str(command);
                 self.insert_mode(key);
@@ -125,6 +175,8 @@ impl<F: Fly> Tui<F> {
         let count = super::commands(&command).count();
         if count > 0 {
             self.command_index = self.command_index.min(count - 1);
+            self.command = Some(command);
+        } else if super::think_args(&command) {
             self.command = Some(command);
         } else {
             self.textarea.insert_str(command);
@@ -139,6 +191,7 @@ impl<F: Fly> Tui<F> {
         } else {
             match key_event.code {
                 KeyCode::Char('/') if self.textarea.cursor().1 == 0 => {
+                    self.hint = None;
                     self.command_index = 0;
                     self.command = Some("/".into());
                 }
@@ -150,10 +203,15 @@ impl<F: Fly> Tui<F> {
                     self.textarea.input(key_event);
                 }
                 KeyCode::Enter => {
-                    if let Some((name, _)) = super::COMMANDS.into_iter().find(|(name, _)| self.textarea.lines() == [*name]) {
+                    let input = self.textarea.lines().join("\n");
+                    if self.textarea.lines().len() == 1 && super::think_args(&input) {
+                        if self.apply_think_command(&input) {
+                            self.textarea.clear();
+                        }
+                    } else if let Some((name, _)) = super::COMMANDS.into_iter().find(|(name, _)| self.textarea.lines() == [*name]) {
                         self.textarea.clear();
                         self.open_command(name);
-                    } else if self.chat(self.textarea.lines().join("\n"), None) {
+                    } else if self.chat(input, None) {
                         self.textarea.clear();
                     }
                 }

@@ -19,6 +19,7 @@ use ratatui_textarea::{TextArea, WrapMode};
 use shiomi::error::Error;
 use shiomi::flight::response::Delta;
 use shiomi::program::{content::Content, launch::Landing};
+use shiomi::request::Reasoning;
 use std::fmt::Display;
 use std::time::Instant;
 
@@ -71,7 +72,13 @@ pub struct Tui<F> {
     progress: Option<(usize, usize)>,
 }
 
-const COMMANDS: [(&str, &str); 2] = [("/tools", "工具管理"), ("/system", "系统指令")];
+const COMMANDS: [(&str, &str); 3] = [("/tools", "工具管理"), ("/system", "系统指令"), ("/think", "推理等级")];
+
+const THINK: [Reasoning; 5] = [Reasoning::Default, Reasoning::None, Reasoning::Low, Reasoning::Medium, Reasoning::Max];
+
+fn think_args(input: &str) -> bool {
+    input.strip_prefix("/think").is_some_and(|suffix| suffix.starts_with(char::is_whitespace))
+}
 
 fn commands(prefix: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
     COMMANDS.into_iter().filter(move |(name, _)| name.starts_with(prefix))
@@ -81,6 +88,7 @@ enum Mode {
     Insert,
     Select,
     Tools,
+    Think(usize),
     System(system::SystemPage),
     Approve,
     Note(TextArea<'static>),
@@ -99,6 +107,7 @@ impl Display for Mode {
             Mode::Insert => write!(f, "Insert"),
             Mode::Select => write!(f, "Select"),
             Mode::Tools => write!(f, "Tools"),
+            Mode::Think(_) => write!(f, "Think"),
             Mode::System(_) => write!(f, "System"),
             Mode::Approve => write!(f, "Approve"),
             Mode::Note(..) => write!(f, "拒绝附言"),

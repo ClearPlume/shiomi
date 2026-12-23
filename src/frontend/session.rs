@@ -107,6 +107,10 @@ impl<F: Fly> Session<F> {
         &self.environment
     }
 
+    pub fn reasoning(&self) -> Reasoning {
+        self.reasoning
+    }
+
     pub fn set_reasoning(&mut self, reasoning: Reasoning) -> Result<(), Error> {
         self.editable()?;
         self.reasoning = reasoning;

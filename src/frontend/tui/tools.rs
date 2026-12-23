@@ -241,7 +241,7 @@ impl<F: Fly> Tui<F> {
     }
 
     pub(super) fn enter_approval(&mut self) {
-        if self.session.batch().is_some() && matches!(self.mode, Mode::Insert | Mode::Select) {
+        if self.session.batch().is_some() && matches!(self.mode, Mode::Insert | Mode::Select | Mode::Think(_)) {
             self.command = None;
             self.mode = Mode::Approve;
             self.hint = None;

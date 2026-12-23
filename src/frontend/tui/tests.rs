@@ -19,6 +19,37 @@ fn settle(tui: &mut Tui<impl Fly>) {
 }
 
 #[test]
+fn think_list_and_direct_commands_do_not_send_messages() {
+    use shiomi::request::Reasoning;
+    let (s, rx) = session(Opened::Live(program()));
+    let mut tui = Tui::new(s);
+    press(&mut tui, [Char('草'), Home, Char('/'), Char('t'), Char('h'), Enter]);
+    assert!(matches!(tui.mode, Mode::Think(_)));
+    assert!(screen(&mut tui).contains("Medium"));
+    press(&mut tui, [Down, Down, Down, Enter]);
+    assert_eq!(tui.session.reasoning(), Reasoning::Medium);
+    assert_eq!(tui.textarea.lines(), ["草"]);
+    press(&mut tui, [Home]);
+    press(&mut tui, "/think wrong".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert!(screen(&mut tui).contains("无效的推理等级"));
+    assert_eq!(tui.textarea.lines(), ["草"]);
+    press(&mut tui, [Esc]);
+    press(&mut tui, "/think max".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert_eq!(tui.session.reasoning(), Reasoning::Max);
+    assert_eq!(tui.textarea.lines(), ["草"]);
+    tui.textarea.clear();
+    tui.textarea.insert_str("/think low");
+    press(&mut tui, [Enter]);
+    assert_eq!(tui.session.reasoning(), Reasoning::Low);
+    tui.textarea.insert_str("/think wrong");
+    press(&mut tui, [Enter]);
+    assert_eq!(tui.textarea.lines(), ["/think wrong"]);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn empty_text_marker_is_display_only_and_editing_preserves_signature() {
     use shiomi::program::{
         content::Element,
@@ -539,6 +570,7 @@ fn startup_without_a_model_keeps_the_draft_and_allows_browsing_settings() {
     std::fs::create_dir(home.join("system")).unwrap();
     let app = shiomi::app::Shiomi::open(home.clone(), vec![]).unwrap();
     let mut tui = Tui::new(crate::start(app, None, None).unwrap());
+    assert!(screen(&mut tui).contains("未选择模型·Default"));
     assert!(screen(&mut tui).contains("未选择模型·未配置默认预设"));
 
     press(&mut tui, [Char('/'), Char('t'), Enter]);
@@ -553,4 +585,73 @@ fn startup_without_a_model_keeps_the_draft_and_allows_browsing_settings() {
     assert!(tui.session.program().launches.is_empty());
     assert!(!tui.session.busy());
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn think_cannot_change_a_running_launch_from_the_list_or_directly() {
+    let (s, _rx) = session(Opened::Live(program()));
+    let mut tui = Tui::new(s);
+    let initial = tui.session.reasoning();
+    press(&mut tui, [Char('问'), Enter]);
+    assert!(tui.session.busy());
+    press(&mut tui, "/think".chars().map(Char));
+    press(&mut tui, [Enter, Down, Enter]);
+    assert!(screen(&mut tui).contains("响应尚未结束"));
+    assert_eq!(tui.session.reasoning(), initial);
+    press(&mut tui, [Esc]);
+    press(&mut tui, "/think max".chars().map(Char));
+    press(&mut tui, [Enter]);
+    assert_eq!(tui.session.reasoning(), initial);
+    settle(&mut tui);
+    assert_eq!(tui.session.program().launches[0].reasoning, initial);
+}
+
+#[test]
+fn think_changes_future_launches_without_rewriting_the_preset() {
+    use shiomi::{app::Shiomi, request::Reasoning};
+    use std::fs;
+
+    let home = std::env::temp_dir().join(format!("shiomi-tui-think-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let settings = home.join("settings.toml");
+    let original = r#"default_preset = "flash"
+[presets.flash]
+provider = "deepseek"
+model = "deepseek-flash"
+reasoning = "low"
+"#;
+    fs::write(&settings, original).unwrap();
+    let app = Shiomi::open(home.clone(), vec![]).unwrap();
+    let (mut session, _rx) = crate::frontend::tests::session_with_app(Opened::Live(program()), app);
+    session.set_reasoning(Reasoning::Low).unwrap();
+    let mut tui = Tui::new(session);
+    press(&mut tui, [Char('问'), Enter]);
+    settle(&mut tui);
+    press(&mut tui, "/think max".chars().map(Char));
+    press(&mut tui, [Enter, Char('续'), Enter]);
+    settle(&mut tui);
+    let launches = &tui.session.program().launches;
+    assert_eq!(launches.len(), 2);
+    assert_eq!(launches[0].reasoning, Reasoning::Low);
+    assert_eq!(launches[1].reasoning, Reasoning::Max);
+    assert_eq!(fs::read_to_string(settings).unwrap(), original);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn title_shows_the_current_user_reasoning_level_with_the_model() {
+    use shiomi::request::Reasoning;
+
+    let (session, _seen) = session(Opened::Live(program()));
+    let mut tui = Tui::new(session);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for (reasoning, label) in [(Reasoning::Default, "Default"), (Reasoning::Medium, "Medium"), (Reasoning::None, "None")] {
+        tui.session.set_reasoning(reasoning).unwrap();
+        terminal.draw(|frame| tui.render(frame)).unwrap();
+        let title = terminal.backend().buffer().content[..80]
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(title.ends_with(&format!("m via v · {label}")), "{title}");
+    }
 }

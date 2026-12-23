@@ -30,6 +30,24 @@ impl<F: Fly> Tui<F> {
             self.render_tools(frame, chat_area.union(input_area));
         } else if let Mode::System(page) = &mut self.mode {
             page.render(frame, chat_area.union(input_area), self.hint.as_ref().map(|h| h.0.as_str()));
+        } else if let Mode::Think(index) = self.mode {
+            let lines: Vec<_> = super::THINK
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let line = Line::from(format!(
+                        "{} {:?}{}",
+                        if i == index { "›" } else { " " },
+                        r,
+                        if *r == self.session.reasoning() { " ✓" } else { "" }
+                    ));
+                    if i == index { line.cyan() } else { line }
+                })
+                .collect();
+            let block = Block::bordered()
+                .title("推理等级")
+                .title_bottom(self.hint.as_ref().map_or("", |h| h.0.as_str()));
+            frame.render_widget(Paragraph::new(lines).block(block), chat_area.union(input_area));
         } else if let Mode::Edit(..) = self.mode {
             self.edit_chat(
                 frame,
@@ -76,10 +94,11 @@ impl<F: Fly> Tui<F> {
         let mode = format!("{}{lock} {state}", self.mode).trim_end().to_owned();
         let mode = Line::from(vec!["[".into(), mode.cyan().bold(), "]".into()]);
 
+        let reasoning = self.session.reasoning();
         let model_info = if let Some(binding) = &self.session.program().binding {
-            Line::from(vec![binding.model.as_str().gray(), " via ".gray(), binding.provider.as_str().gray()])
+            Line::from(format!("{} via {} · {reasoning:?}", binding.model, binding.provider).gray())
         } else {
-            Line::from("未选择模型".yellow())
+            Line::from(vec!["未选择模型".yellow(), format!(" · {reasoning:?}").gray()])
         };
 
         let title = if app_name.width() + mode.width() + model_info.width() + 2 <= usize::from(area.width) {
@@ -140,7 +159,11 @@ impl<F: Fly> Tui<F> {
                     Line::from(format!("  {name}  {label}"))
                 });
             }
-            frame.render_widget(Paragraph::new(lines).block(Block::bordered()), area);
+            let mut block = Block::bordered();
+            if let Some((message, HintLevel::Error, _)) = &self.hint {
+                block = block.title_bottom(message.as_str()).border_style(Style::new().red());
+            }
+            frame.render_widget(Paragraph::new(lines).block(block), area);
             return;
         }
         if let Some((message, level, _)) = &self.hint {
@@ -176,11 +199,15 @@ impl<F: Fly> Tui<F> {
             Mode::System(_) if self.session.busy() => "Esc 返回 · ↑↓ 选择 · Enter 查看 · r 刷新 · Ctrl+G 中止",
             Mode::System(_) if self.session.read_only() => "Esc 返回 · ↑↓ 选择 · Enter 查看 · r 刷新",
             Mode::System(_) => "Esc 返回 · ↑↓ 选择 · Enter 查看 · e 启用/禁用 · Ctrl+↑↓ 排序 · r 刷新",
+            Mode::Think(_) => "Esc 返回 · ↑↓ 选择 · Enter 确认",
             Mode::Tools if self.session.busy() => "Esc 返回 · ↑↓ 浏览 · Ctrl+G 中止",
             Mode::Tools if self.session.read_only() => "Esc 返回 · ↑↓ 浏览",
             Mode::Tools => "Esc 返回 · ↑↓ 选择 · e 启用/禁用 · g 全局策略 · s 会话策略",
             Mode::Approve => "1 允许 2 拒绝 0 清除 n 附言 p 会话策略 Enter 提交 Ctrl+G 中止",
             Mode::Note(_) => "Enter 保存附言 · Esc 取消 · Shift+Enter 换行 · Ctrl+G 中止",
+            Mode::Insert if self.command.as_deref().is_some_and(super::think_args) => {
+                "default / none / low / medium / max · Enter 确认 · Esc 取消"
+            }
             Mode::Insert if self.command.is_some() => "↑↓ 选择 · Enter/Tab 打开 · Esc 取消",
             Mode::Insert if self.session.busy() => "Ctrl+G 中止 · Esc 浏览 · /tools · /system",
             Mode::Select if self.session.busy() => "Ctrl+G 中止 · e 环境 · Space 展开 · ↑↓ 浏览 · i 输入 · q 退出",
@@ -191,7 +218,7 @@ impl<F: Fly> Tui<F> {
         };
 
         let statistics = match self.mode {
-            Mode::System(_) | Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
+            Mode::Think(_) | Mode::System(_) | Mode::Tools | Mode::Approve | Mode::Note(_) => Line::default(),
             Mode::Insert => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
             Mode::Select => Line::from(format!("{} / {messages}", if messages == 0 { 0 } else { self.selected + 1 },)).gray(),
             Mode::Edit(..) => Line::from(format!("rows: {messages}, tokens: ~{tokens}")).gray(),
