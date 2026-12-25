@@ -609,9 +609,16 @@ fn startup_summary_is_only_visible_before_the_first_message() {
     let mut tui = Tui::new(session);
     tui.startup = vec![Line::from("模型目录 7/7")];
     assert!(screen(&mut tui).contains("模型目录7/7"));
+    assert!(!screen(&mut tui).contains("工作目录"));
+    let cwd = std::env::current_dir().unwrap();
+    tui.session.set_cwd(&cwd).unwrap();
+    let cwd_label = format!("工作目录{}", cwd.display()).replace(' ', "");
+    assert!(screen(&mut tui).contains(&cwd_label));
     press(&mut tui, [Char('问'), Enter]);
     settle(&mut tui);
-    assert!(!screen(&mut tui).contains("模型目录"));
+    let active = screen(&mut tui);
+    assert!(!active.contains("模型目录"));
+    assert!(active.contains(&cwd_label));
     let (history, directive) = seen.try_recv().unwrap();
     assert_eq!(directive, "问");
     assert_eq!(history, serde_json::json!([]));

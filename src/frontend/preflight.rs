@@ -1,13 +1,14 @@
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::prelude::{Color, Line, Stylize};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Wrap};
 use shiomi::app::{
     Shiomi,
     preflight::{Preflight, Progress},
 };
 use shiomi::catalog::{CatalogReport, ProviderId};
 use shiomi::error::Error;
+use shiomi::program::launch::Environment;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -41,13 +42,35 @@ fn has_issue(report: &CatalogReport) -> bool {
     report.error.is_some() || report.credential_error.is_some()
 }
 
-pub fn one_shot(home: PathBuf) -> Result<Shiomi, Error> {
+fn settings_status(created_template: bool) -> &'static str {
+    if created_template { "已创建模板" } else { "已读取配置" }
+}
+
+fn cwd_display(environment: &Environment) -> String {
+    if environment.cwd == environment.home {
+        "同实例目录".into()
+    } else {
+        environment.cwd.display().to_string()
+    }
+}
+
+pub fn one_shot(home: PathBuf, cwd: Option<PathBuf>) -> Result<(Shiomi, Environment), Error> {
     let interactive = std::io::stderr().is_terminal();
     let reports = Mutex::new(Vec::new());
     let total = PROVIDERS.len();
     eprintln!("Preflight");
-    let app = Preflight::run(home, shiomi::tool::builtins(), |event| match event {
-        Progress::Configured(home) => eprintln!("  ✓ 实例配置 · {}", home.display()),
+    let ready = Preflight::run(home, cwd.as_deref(), shiomi::tool::builtins(), |event| match event {
+        Progress::Configured {
+            environment,
+            created_template,
+        } => {
+            eprintln!(
+                "  ✓ {} · {}",
+                settings_status(created_template),
+                environment.home.join("settings.toml").display()
+            );
+            eprintln!("  ✓ 工作目录 · {}", cwd_display(&environment));
+        }
         Progress::SystemReady => {
             eprintln!("  ✓ 系统指令入口");
             if interactive {
@@ -66,7 +89,7 @@ pub fn one_shot(home: PathBuf) -> Result<Shiomi, Error> {
         eprint!("\r");
     }
     eprintln!("{}", one_shot_summary(&reports.into_inner().unwrap()));
-    Ok(app)
+    Ok(ready)
 }
 
 fn one_shot_summary(reports: &[CatalogReport]) -> String {
@@ -83,7 +106,7 @@ fn one_shot_summary(reports: &[CatalogReport]) -> String {
 
 #[derive(Default)]
 struct Screen {
-    home: Option<PathBuf>,
+    configuration: Option<(Environment, bool)>,
     system: bool,
     reports: BTreeMap<ProviderId, CatalogReport>,
 }
@@ -91,7 +114,10 @@ struct Screen {
 impl Screen {
     fn update(&mut self, event: Progress) {
         match event {
-            Progress::Configured(home) => self.home = Some(home),
+            Progress::Configured {
+                environment,
+                created_template,
+            } => self.configuration = Some((environment, created_template)),
             Progress::SystemReady => self.system = true,
             Progress::Catalog(report) => {
                 self.reports.insert(report.provider, report);
@@ -110,24 +136,34 @@ impl Screen {
                 "Preflight".bold(),
             ]),
             Line::default(),
-            Line::from(vec![
-                "  ".into(),
-                if self.home.is_some() { done.clone() } else { spinner.clone() },
-                " 实例配置  ".into(),
-                self.home.as_ref().map(|p| p.display().to_string()).unwrap_or_default().cyan(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                if self.system {
-                    done.clone()
-                } else if self.home.is_some() {
-                    spinner.clone()
-                } else {
-                    pending.clone()
-                },
-                " 系统指令入口".into(),
-            ]),
         ];
+        if let Some((environment, created_template)) = &self.configuration {
+            rows.push(Line::from(vec![
+                "  ".into(),
+                done.clone(),
+                format!(" {}  ", settings_status(*created_template)).into(),
+                environment.home.join("settings.toml").display().to_string().cyan(),
+            ]));
+            rows.push(Line::from(vec![
+                "  ".into(),
+                done.clone(),
+                " 工作目录  ".into(),
+                cwd_display(environment).cyan(),
+            ]));
+        } else {
+            rows.push(Line::from(vec!["  ".into(), spinner.clone(), " 实例配置".into()]));
+        }
+        rows.push(Line::from(vec![
+            "  ".into(),
+            if self.system {
+                done.clone()
+            } else if self.configuration.is_some() {
+                spinner.clone()
+            } else {
+                pending.clone()
+            },
+            " 系统指令入口".into(),
+        ]));
         let count = self.reports.len();
         let total = PROVIDERS.len();
         let mark = if !self.system {
@@ -162,27 +198,28 @@ impl Screen {
 
 pub struct Ready {
     pub app: Shiomi,
+    pub environment: Environment,
     pub summary: Vec<Line<'static>>,
 }
 
-pub fn tui(terminal: &mut DefaultTerminal, home: PathBuf) -> Result<Option<Ready>, Error> {
+pub fn tui(terminal: &mut DefaultTerminal, home: PathBuf, cwd: Option<PathBuf>) -> Result<Option<Ready>, Error> {
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        Preflight::run(home, shiomi::tool::builtins(), |progress| {
+        Preflight::run(home, cwd.as_deref(), shiomi::tool::builtins(), |progress| {
             let _ = tx.send(progress);
         })
     });
     let mut screen = Screen::default();
     let mut tick = 0;
     loop {
-        terminal.draw(|frame| frame.render_widget(Paragraph::new(screen.lines(tick)), frame.area()))?;
+        terminal.draw(|frame| frame.render_widget(Paragraph::new(screen.lines(tick)).wrap(Wrap { trim: false }), frame.area()))?;
         tick += 1;
         match rx.recv_timeout(Duration::from_millis(90)) {
             Ok(event) => screen.update(event),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let app = worker.join().unwrap()?;
+                let (app, environment) = worker.join().unwrap()?;
                 let summary = screen.lines(tick).into_iter().skip(1).collect();
-                return Ok(Some(Ready { app, summary }));
+                return Ok(Some(Ready { app, environment, summary }));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -200,7 +237,11 @@ pub fn tui(terminal: &mut DefaultTerminal, home: PathBuf) -> Result<Option<Ready
 fn progress_groups_providers_and_keeps_order_when_results_race() {
     use ratatui::{Terminal, backend::TestBackend};
     let mut screen = Screen::default();
-    screen.update(Progress::Configured("example-home".into()));
+    let home = PathBuf::from("example-home");
+    screen.update(Progress::Configured {
+        environment: Environment { cwd: home.clone(), home },
+        created_template: false,
+    });
     screen.update(Progress::SystemReady);
     screen.update(Progress::Catalog(CatalogReport {
         provider: ProviderId::Xiaomi,
@@ -237,13 +278,26 @@ fn progress_groups_providers_and_keeps_order_when_results_race() {
         .chunks(90)
         .map(|row| row.iter().map(|c| c.symbol()).collect::<String>().replace(' ', ""))
         .collect();
-    assert!(lines[2].contains("实例配置example-home"));
-    assert!(lines[4].contains("模型目录4/7"));
-    assert!(lines[5].contains("├─✓DeepSeek0个模型"));
-    assert!(lines[6].contains("├─!Google使用缓存·2个模型·超时"));
-    assert!(lines[7].contains("OpenAI加载中"));
-    assert!(lines[8].contains("OpenRouter490个模型·无法发送请求·api_key未配置"));
-    assert!(lines[11].contains("└─!Xiaomi不可用·未配置"));
+    assert!(lines[2].contains("已读取配置example-home") && lines[2].contains("settings.toml"));
+    assert!(lines[3].contains("工作目录同实例目录"));
+    assert!(lines[5].contains("模型目录4/7"));
+    assert!(lines[6].contains("├─✓DeepSeek0个模型"));
+    assert!(lines[7].contains("├─!Google使用缓存·2个模型·超时"));
+    assert!(lines[8].contains("OpenAI加载中"));
+    assert!(lines[9].contains("OpenRouter490个模型·无法发送请求·api_key未配置"));
+    assert!(lines[12].contains("└─!Xiaomi不可用·未配置"));
+
+    let cwd = std::env::current_dir().unwrap();
+    screen.update(Progress::Configured {
+        environment: Environment {
+            cwd: cwd.clone(),
+            home: cwd.join("instance"),
+        },
+        created_template: true,
+    });
+    let lines = screen.lines(0);
+    assert!(lines[2].to_string().contains("已创建模板"));
+    assert!(lines[3].to_string().contains(cwd.to_str().unwrap()));
 }
 
 #[test]

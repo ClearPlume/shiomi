@@ -13,6 +13,15 @@ pub struct Environment {
 }
 
 impl Environment {
+    pub fn set_cwd(&mut self, path: &Path) -> Result<(), Error> {
+        let cwd = std::path::absolute(path)?;
+        if !cwd.is_dir() {
+            return Err(Error::Session(format!("工作目录不存在或不可访问: {}", cwd.display())));
+        }
+        self.cwd = cwd;
+        Ok(())
+    }
+
     pub fn context_after(&self, previous: Option<&Launch>) -> Option<String> {
         if previous.is_some_and(|turn| turn.environment == *self) {
             return None;

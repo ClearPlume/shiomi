@@ -138,12 +138,7 @@ impl<F: Fly> Session<F> {
 
     pub fn set_cwd(&mut self, path: &std::path::Path) -> Result<(), Error> {
         self.editable()?;
-        let cwd = std::path::absolute(path)?;
-        if !cwd.is_dir() {
-            return Err(Error::Session(format!("工作目录不存在或不可访问: {}", cwd.display())));
-        }
-        self.environment.cwd = cwd;
-        Ok(())
+        self.environment.set_cwd(path)
     }
 
     pub fn program(&self) -> &Program {

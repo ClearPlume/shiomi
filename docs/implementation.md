@@ -10,7 +10,7 @@
 
 OneShot 已用 DeepSeek Flash 和 Messages 完成真实的 `get_time` 调用。模型收到了本机带 UTC 偏移的 RFC 3339 时间并返回答案，进程退出码为 0。验证使用独立提示词和权限配置。真实服务商上的编辑后续聊尚未验证。
 
-实例默认使用 `~/.shiomi`，可通过 `--home` 指定其他目录。配置固定在 `<home>/settings.toml`，缺失时使用默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
+实例默认使用 `~/.shiomi`，可通过 `--home` 指定其他目录。CLI 首次启动时，缺失的 `<home>/settings.toml` 会用只含注释的模板创建，配置继续取默认值。在 `[tools.get_time]` 下用 `enabled` 和 `policy` 分别设置启用状态和全局策略，默认值为 `true` 和 `"ask"`。仍可读取旧的三态字符串，`disabled` 映射为禁用且策略为 Ask。下次保存全局设置时写入新格式。见[执行策略](design.md#工具启用与执行策略)。OneShot 读到 stdin 结束后才发起请求，若有待人工决定的调用，整批不执行，向 stderr 报告工具名并以 1 退出。
 
 配置好 DEEPSEEK_API_KEY 后，在仓库根目录用 PowerShell 运行以下命令。[示例配置](one-shot.toml) 显式引用该密钥变量，只允许自动执行 `get_time`。示例将 `deepseek-flash` 设为默认预设，使用 DeepSeek 的默认协议 Messages，要求目录中有这个精确 ID。示例未配置推理等级，省略推理参数时使用 `Default`，如需复跑旧的 Low 档，在 `one-shot` 后加 `low`。
 
@@ -80,7 +80,8 @@ Copy-Item -LiteralPath "$PWD\docs\one-shot.toml" -Destination (Join-Path $demo.F
 
 | 临时目录中的操作 | 预期结果 |
 |---|---|
-| 运行 `shiomi --home ~/.shiomi/Sakura tui --cwd .` | 启动进度显示实例目录，工作目录为启动目录。旧环境变量不影响选择 |
+| 运行 `shiomi --home ~/.shiomi/Sakura tui --cwd .` | 启动摘要显示实际配置路径和工作目录。工作目录等于实例目录时显示「同实例目录」，否则显示绝对路径，对话开始后输入框仍显示工作目录 |
+| 在空目录启动，再保留、清空或编辑 `settings.toml` 后重启 | 初次显示「已创建模板」，文件只含注释，使用默认值。以后显示「已读取配置」，已有文件原文保留 |
 | 在空目录启动，再编辑入口并重启 | 自动生成的 `system/AGENTS.md` 只含注释，首次 briefing 无身份指令。写入 `You are Sakura.` 后下次 Launch 即可读到，重启保留原文 |
 | 保留模板注释，另加自写注释，再改写模板注释 | 仅精确匹配的模板注释从 briefing 中移除。自写和改写的注释保留，文件原文不变 |
 | 清空入口且不启用其他文件 | 重启不补写，briefing 为空 |

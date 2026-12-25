@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::prelude::{Line, Stylize, Text};
 use ratatui::style::Style;
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 impl<F: Fly> Tui<F> {
     pub fn render(&mut self, frame: &mut Frame) {
@@ -150,6 +150,11 @@ impl<F: Fly> Tui<F> {
             frame.render_widget(editor, area);
             return;
         }
+        let environment = self.session.environment();
+        let mut block = Block::bordered();
+        if environment.cwd != environment.home {
+            block = block.title(Line::from(format!(" 工作目录 {} ", environment.cwd.display())).cyan());
+        }
         if self.mode == Mode::Insert
             && let Some(command) = &self.command
         {
@@ -161,24 +166,19 @@ impl<F: Fly> Tui<F> {
                     Line::from(format!("  {name}  {label}"))
                 });
             }
-            let mut block = Block::bordered();
             if let Some((message, HintLevel::Error, _)) = &self.hint {
-                block = block.title_bottom(message.as_str()).border_style(Style::new().red());
+                block = block.title_bottom(message.clone()).border_style(Style::new().red());
             }
             frame.render_widget(Paragraph::new(lines).block(block), area);
             return;
         }
         if let Some((message, level, _)) = &self.hint {
-            let block = Block::new().borders(Borders::ALL).title_bottom(message.clone());
-
-            let block = match level {
+            block = block.title_bottom(message.clone());
+            block = match level {
                 HintLevel::Info => block.border_style(Style::new().dark_gray()),
                 HintLevel::Warn => block.border_style(Style::new().yellow()),
                 HintLevel::Error => block.border_style(Style::new().red()),
             };
-            self.textarea.set_block(block);
-        } else {
-            self.textarea.set_block(Block::new().borders(Borders::ALL));
         }
 
         if self.mode == Mode::Approve {
@@ -188,6 +188,7 @@ impl<F: Fly> Tui<F> {
                 .map_or("Tab / Shift+Tab 切换调用 · ↑↓ 浏览 · Ctrl+↑↓ 滚动 · Space 展开", |h| h.0.as_str());
             frame.render_widget(Paragraph::new(message).block(Block::bordered().title("批量审批")), area);
         } else {
+            self.textarea.set_block(block);
             frame.render_widget(&self.textarea, area);
         }
     }

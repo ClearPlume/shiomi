@@ -50,14 +50,14 @@ fn run() -> Result<(), Error> {
     let home = shiomi::app::Shiomi::resolve_home(cli.home)?;
     match cli.shell {
         Shell::OneShot => {
-            let app = frontend::preflight::one_shot(home)?;
-            OneShot::new(start(app, cli.reasoning, cli.cwd)?).run()
+            let (app, environment) = frontend::preflight::one_shot(home, cli.cwd)?;
+            OneShot::new(start(app, cli.reasoning, Some(environment.cwd))?).run()
         }
         Shell::Tui => ratatui::run(|terminal| {
-            let Some(frontend::preflight::Ready { app, summary }) = frontend::preflight::tui(terminal, home)? else {
+            let Some(frontend::preflight::Ready { app, environment, summary }) = frontend::preflight::tui(terminal, home, cli.cwd)? else {
                 return Ok(());
             };
-            let mut tui = Tui::new(start(app, cli.reasoning, cli.cwd)?);
+            let mut tui = Tui::new(start(app, cli.reasoning, Some(environment.cwd))?);
             tui.main_loop(terminal, summary)
         }),
     }

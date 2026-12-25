@@ -1,27 +1,66 @@
 use super::Shiomi;
 use crate::catalog::{CatalogReport, Catalogs};
 use crate::error::Error;
+use crate::program::launch::Environment;
 use crate::tool::RegisteredTool;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub enum Progress {
-    Configured(PathBuf),
+    Configured { environment: Environment, created_template: bool },
     SystemReady,
     Catalog(CatalogReport),
 }
 
 pub struct Preflight;
 
+const SETTINGS_TEMPLATE: &str = r#"# Shiomi settings. Uncomment and adapt the examples you want to use.
+# Credentials may refer to an environment variable with "$NAME".
+# Keep default_preset above the first table header.
+# default_preset = "deepseek-flash"
+
+# [providers.deepseek]
+# api_key = "$DEEPSEEK_API_KEY"
+
+# [presets.deepseek-flash]
+# provider = "deepseek"
+# model = "deepseek-flash"
+"#;
+
+fn ensure_settings(home: &Path) -> Result<bool, Error> {
+    fs::create_dir_all(home)?;
+    let path = home.join("settings.toml");
+    let result = match fs::File::create_new(&path) {
+        Ok(mut file) => file.write_all(SETTINGS_TEMPLATE.as_bytes()).map(|()| true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    };
+    result.map_err(|e| Error::Session(format!("{}: {e}", path.display())))
+}
+
 impl Preflight {
-    pub fn run(home: PathBuf, tools: Vec<RegisteredTool>, report: impl Fn(Progress) + Sync) -> Result<Shiomi, Error> {
+    pub fn run(
+        home: PathBuf,
+        cwd: Option<&Path>,
+        tools: Vec<RegisteredTool>,
+        report: impl Fn(Progress) + Sync,
+    ) -> Result<(Shiomi, Environment), Error> {
+        let created_template = ensure_settings(&home)?;
         let app = Shiomi::open(home, tools)?;
-        let home = app.home().unwrap();
-        report(Progress::Configured(home.to_owned()));
-        crate::prompt::ensure_entry(home)?;
+        let mut environment = app.environment()?;
+        if let Some(cwd) = cwd {
+            environment.set_cwd(cwd)?;
+        }
+        report(Progress::Configured {
+            environment: environment.clone(),
+            created_template,
+        });
+        crate::prompt::ensure_entry(&environment.home)?;
         report(Progress::SystemReady);
         let catalogs = Catalogs::load(&app, |result| report(Progress::Catalog(result)));
-        Ok(Self::prepare_models(app, catalogs))
+        Ok((Self::prepare_models(app, catalogs), environment))
     }
 
     pub(super) fn prepare_models(mut app: Shiomi, catalogs: Catalogs) -> Shiomi {
@@ -32,6 +71,27 @@ impl Preflight {
         *resources.catalogs.get_mut().unwrap() = Some(catalogs);
         app
     }
+}
+
+#[test]
+fn settings_template_uses_defaults_and_never_replaces_existing_settings() {
+    let parent = std::env::temp_dir().join(format!("shiomi-settings-template-{}", std::process::id()));
+    let home = parent.join("instance");
+    let path = home.join("settings.toml");
+    assert!(ensure_settings(&home).unwrap());
+    let template = fs::read_to_string(&path).unwrap();
+    assert!(template.lines().all(|line| line.is_empty() || line.starts_with('#')));
+    assert!(template.contains("# api_key") && template.contains("# default_preset"));
+    let settings: toml::Table = toml::from_str(&template).unwrap();
+    assert!(settings.is_empty());
+    assert!(!ensure_settings(&home).unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), template);
+    for existing in [b"".as_slice(), b"[system]\r\nfiles = ['style.md'] # custom\r\n"] {
+        fs::write(&path, existing).unwrap();
+        assert!(!ensure_settings(&home).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), existing);
+    }
+    fs::remove_dir_all(parent).unwrap();
 }
 
 #[test]

@@ -24,7 +24,7 @@ shiomi one-shot --home ~/.shiomi/Sakura --cwd .
 
 从旧配置迁移时，用 `--home` 指向原目录，移除 `settings.toml` 的 `[agent]` 表。`AGENT_NAME` 和 `AGENT_HOME` 不再用于启动。需要指定名字时直接写入 `system/AGENTS.md`，例如 `You are Sakura.`。运行时不解析名字，也不从目录名推断身份。
 
-设置文件固定为 `<home>/settings.toml`，缺失时使用默认设置。系统指令集中放在 `<home>/system/`。例如 Sakura 的工作区可以这样组织。
+设置文件固定为 `<home>/settings.toml`。TUI 和 OneShot 启动时为缺失的文件创建只含注释的模板，示例取消注释后才生效。已有文件原样读取，空文件也保留。启动摘要用「已读取配置」或「已创建模板」标记文件路径。系统指令集中放在 `<home>/system/`。例如 Sakura 的工作区可以这样组织。
 
 ```text
 Sakura/
@@ -162,7 +162,7 @@ user  输入 4
 
 编辑输入 2 时，若实际环境为 B，先截掉旧的第 2 轮及以后各轮，再用 B 发起新一轮。由于保留的第 1 轮是 A，新输入前会出现 B。若实际环境仍为 A，则不附加。编辑模型正文保留所在轮的原快照。两种编辑都不会还原磁盘或工作目录。
 
-TUI 和 OneShot 均可用 `--cwd` 指定已有目录，相对路径按进程启动目录解析。TUI 选择模式按 e 切换环境块的显示。
+TUI 和 OneShot 均可用 `--cwd` 指定已有目录，相对路径按进程启动目录解析。启动摘要列出实际工作目录，等于 home 时显示「同实例目录」，否则显示完整路径。TUI 在工作目录不同于 home 时也在输入框边框上显示该目录。选择模式按 e 切换历史环境块的显示。
 
 首版只提供两个绝对路径。暂不增加 `get_environment`、`pwd` 或 `cd`。
 

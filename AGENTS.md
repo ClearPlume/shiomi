@@ -19,6 +19,8 @@ TUI `/system` 已支持查看、启用、禁用和排序，保存时保留工具
 
 已接入[环境快照与会话工作区](docs/design.md#环境快照与会话工作区)。会话 `cwd` 默认等于 `home`，可用 `--cwd` 指定。每个 Launch 保存完整快照，协议按首轮和变化点用 user 角色提供。TUI 选择模式按 e 查看，默认隐藏、不可编辑。暂不提供 `get_environment`、`pwd`、`cd`。
 
+TUI 和 OneShot 启动时为缺失的 `settings.toml` 创建注释模板，保留已有文件。摘要显示配置路径、读取或创建状态和实际工作目录。工作目录等于实例目录时显示「同实例目录」，不同时 TUI 在输入框边框上持续显示该目录。
+
 CLI 已注册 `get_time` 和[九个文件工具](docs/design.md#文件工具)，TUI 已按[工具记录的视觉层次](docs/design.md#工具记录的视觉层次)调整。本地 Messages 回环已验证文件操作和编辑续聊，作者已用 DeepSeek Flash 实测取时、写入、读回、删除，逐步检查磁盘变化，并验证工具行展开和收起。相对路径统一按本轮 `cwd` 解析，`home` 沿用普通目录的审批规则。作者也已实测 Allow 策略下的相对路径文件操作。
 
 Chat Completions 和 Generate Content 已接入工具声明、流式调用组装和结果回传，复用现有审批与执行循环。本地 HTTP 回环已验证同名多调用、拒绝附言和编辑续聊，作者已确认 Chat Completions，并用 Google Generate Content 跑通取时、写入、读回和删除。Responses 和 Google Interactions 仍仅声明端点，接入时需验证编辑后能从保留的历史重建请求。Shell 和 MCP 暂不接入。
