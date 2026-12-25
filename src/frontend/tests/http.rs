@@ -448,7 +448,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 }
 
 #[test]
-fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors() {
+fn files_round_trip_and_edit_truncates_history_without_reverting_side_effects() {
     use shiomi::app::{Shiomi, approval::Choice};
     use std::fs;
     fn call(name: &str, args: Value) -> String {
@@ -552,8 +552,13 @@ fn files_round_trip_and_edit_retains_only_the_selected_burn_and_its_predecessors
         assert_eq!(result["content"], results[i]);
         assert_eq!(result["is_error"], i == 4);
     }
-    let edited = requests[6]["messages"].to_string();
-    assert!(edited.contains("已读") && edited.contains("read_file") && !edited.contains("delete_file") && !edited.contains("move_path"));
+    let edited = requests[6]["messages"].as_array().unwrap();
+    let before_read = requests[2]["messages"].as_array().unwrap();
+    assert_eq!(&edited[..before_read.len()], before_read);
+    assert_eq!(
+        &edited[before_read.len()..],
+        [json!({"role":"assistant","content":"已读"}), json!({"role":"user","content":"继续"})]
+    );
     assert_eq!(session.program().launches[0].trajectory.len(), 3);
     assert!(!file.exists());
     assert_eq!(fs::read_to_string(home.join("test.txt")).unwrap(), "home");
@@ -663,11 +668,14 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"
     assert_eq!(m[5]["tool_call_id"], m[3]["tool_calls"][1]["id"]);
     assert!(m[5]["content"].as_str().unwrap().contains("一次就够"));
     assert_eq!(edited["messages"][3]["content"], "修订");
-    assert_eq!(edited["messages"][5], m[5]);
+    assert_eq!(edited["messages"][3]["reasoning_content"], "想");
+    assert!(edited["messages"][3].get("tool_calls").is_none());
+    assert_eq!(edited["messages"][4], json!({"role":"user","content":"继续"}));
+    assert_eq!(edited["messages"].as_array().unwrap().len(), 5);
     let [first, next, edited] = run(
         &listener,
         GenerateContent,
-        r#"data: {"candidates":[{"content":{"parts":[{"text":"查","thoughtSignature":"t"},{"functionCall":{"id":"a","name":"get_time","args":{}},"thoughtSignature":"s"},{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}
+        r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"a","name":"get_time","args":{}},"thoughtSignature":"s"},{"text":"查","thoughtSignature":"t"},{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}
 
 "#,
         r#"data: {"candidates":[{"content":{"parts":[{"text":"完成"}]},"finishReason":"STOP"}]}
@@ -678,13 +686,16 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"
     assert_eq!(declaration["name"], "get_time");
     assert_eq!(declaration["parametersJsonSchema"]["type"], "object");
     let parts = &edited["contents"][2]["parts"];
-    assert_eq!(parts[0], json!({"text":"修订","thoughtSignature":"t"}));
-    assert_eq!(parts[1]["thoughtSignature"], "s");
-    assert_eq!(parts[2], json!({"functionCall":{"name":"get_time","args":{}}}));
+    assert_eq!(parts[0], next["contents"][2]["parts"][0]);
+    assert_eq!(parts[0]["thoughtSignature"], "s");
+    assert_eq!(parts[1], json!({"text":"修订","thoughtSignature":"t"}));
+    assert_eq!(parts.as_array().unwrap().len(), 2);
     let results = &next["contents"][3]["parts"];
     assert_eq!(results[0]["functionResponse"]["id"], "a");
     assert!(results[0]["functionResponse"]["response"]["output"].is_string());
     assert!(results[1]["functionResponse"].get("id").is_none());
     assert!(results[1]["functionResponse"]["response"]["error"].as_str().unwrap().contains("一次就够"));
-    assert_eq!(edited["contents"][3], next["contents"][3]);
+    assert_eq!(edited["contents"][3]["parts"], json!([results[0]]));
+    assert_eq!(edited["contents"][4]["parts"], json!([{"text":"继续"}]));
+    assert_eq!(edited["contents"].as_array().unwrap().len(), 5);
 }

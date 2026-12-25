@@ -282,11 +282,18 @@ impl<F: Fly> Session<F> {
         let launches = &mut self.editable()?.launches;
         let invalid = || Error::Session("请选择模型正文".into());
         let launch = launches.get_mut(turn).ok_or_else(invalid)?;
-        let output = &mut launch.trajectory.get_mut(burn).ok_or_else(invalid)?.output;
-        let Some(Content::Text(current)) = output.get_mut(element).map(|e| &mut e.content) else {
+        let edited = launch.trajectory.get_mut(burn).ok_or_else(invalid)?;
+        let Some(Content::Text(current)) = edited.output.get_mut(element).map(|e| &mut e.content) else {
             return Err(invalid());
         };
         *current = text;
+        edited.output.truncate(element + 1);
+        edited.results.retain(|result| {
+            edited
+                .output
+                .iter()
+                .any(|element| matches!(&element.content, Content::ToolCall(call) if call.identity == result.identity))
+        });
         launch.trajectory.truncate(burn + 1);
         launch.landing = Some((Landing::Stop, chrono::Local::now()));
         launches.truncate(turn + 1);

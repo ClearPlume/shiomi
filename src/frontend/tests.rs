@@ -261,7 +261,7 @@ fn one_shot_streams_and_reports_failed_landings() {
 }
 
 #[test]
-fn editing_after_a_call_keeps_its_reasoning_and_signatures() {
+fn editing_truncates_at_selected_text_and_keeps_results_for_retained_calls() {
     let mut p = program();
     let mut l = launch("检查端口");
     let call = ToolCall {
@@ -326,11 +326,9 @@ fn editing_after_a_call_keeps_its_reasoning_and_signatures() {
 
     s.edit_text(0, 0, 1, "我查下日志".into()).unwrap();
     let burn = &s.program().launches[0].trajectory[0];
-    assert_eq!(
-        json!(burn.output),
-        json!([thought("A", "a"), text("我查下日志"), thought("B", "b"), saved_tool, text("已查到")])
-    );
-    assert_eq!(json!(burn.results), json!([saved_result]));
+    assert_eq!(json!(burn.output), json!([thought("A", "a"), text("我查下日志")]));
+    assert!(burn.results.is_empty());
+    assert_eq!(s.program().launches.len(), 1);
 }
 
 #[test]
