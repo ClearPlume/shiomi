@@ -145,9 +145,13 @@ fn failed_save_keeps_last_success_and_retry_clears_error() {
 }
 
 pub(crate) fn engine_catalogs() -> Catalogs {
-    fn catalog<V: CatalogProvider + Default>() -> Catalog<V> {
+    engine_catalogs_with_deepseek(DS(crate::provider::Credentials::resolve(Some("test-key"))))
+}
+
+pub(crate) fn engine_catalogs_with_deepseek(deepseek: DS) -> Catalogs {
+    fn catalog<V: CatalogProvider>(provider: V) -> Catalog<V> {
         Catalog {
-            provider: V::default(),
+            provider,
             path: PathBuf::new(),
             snapshot: Some(Snapshot {
                 provider: V::ID,
@@ -157,15 +161,29 @@ pub(crate) fn engine_catalogs() -> Catalogs {
             error: None,
         }
     }
+    let key = crate::provider::Credentials::resolve(Some("test-key"));
     Catalogs {
-        deepseek: catalog(),
-        google: catalog(),
-        anthropic: catalog(),
-        openai: catalog(),
-        openrouter: catalog(),
-        xai: catalog(),
-        xiaomi: catalog(),
+        deepseek: catalog(deepseek),
+        google: catalog(Google(key.clone())),
+        anthropic: catalog(Anthropic(key.clone())),
+        openai: catalog(OpenAI(key.clone())),
+        openrouter: catalog(OpenRouter(key.clone())),
+        xai: catalog(xAI(key.clone())),
+        xiaomi: catalog(Xiaomi(key)),
     }
+}
+
+#[test]
+fn public_catalog_models_remain_visible_without_credentials_but_cannot_be_selected() {
+    let mut catalogs = engine_catalogs();
+    catalogs.openrouter.provider = OpenRouter::default();
+    assert_eq!(catalogs.view(OpenRouter::ID).models[0].id, "models/new");
+    let error = crate::engine::Engine::resolve(&catalogs, OpenRouter::ID, "models/new", None)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("OpenRouter 无法发送请求 · api_key 未配置"));
+    assert!(error.contains("[providers.openrouter]"));
 }
 
 #[test]

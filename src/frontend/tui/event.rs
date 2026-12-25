@@ -7,7 +7,7 @@ use chrono::Local;
 use clap::ValueEnum;
 use ratatui::crossterm::event;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui_textarea::TextArea;
+use ratatui_textarea::{CursorMove, TextArea};
 use shiomi::error::Error;
 use std::time::Duration;
 
@@ -79,12 +79,21 @@ impl<F: Fly> Tui<F> {
                 }
                 Ok(None) => break,
                 Err(e) => {
+                    if let Some(mut draft) = self.pending_draft.take() {
+                        if !self.textarea.is_empty() {
+                            draft.push_str("\n\n");
+                        }
+                        self.textarea.cancel_selection();
+                        self.textarea.move_cursor(CursorMove::Jump(0, 0));
+                        self.textarea.insert_str(draft);
+                    }
                     self.hint(e, HintLevel::Error);
                     break;
                 }
             }
         }
         if !self.session.busy() {
+            self.pending_draft = None;
             let selected = self.selected;
             self.rebuild();
             if self.mode != Mode::Insert {
@@ -226,7 +235,8 @@ impl<F: Fly> Tui<F> {
                         if self.open_command(name) {
                             self.textarea.clear();
                         }
-                    } else if self.chat(input, None) {
+                    } else if self.chat(input.clone(), None) {
+                        self.pending_draft = Some(input);
                         self.textarea.clear();
                     }
                 }

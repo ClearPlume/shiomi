@@ -283,7 +283,7 @@ Session 每次只允许一个工作线程通过 Fly 读取 Program。Relay 传�
 
 - 收到 Landed 时，Session 追加一次已落定的 Launch，包括 Aborted 和 Failed。TUI 从 Program 重建可选行，未完成的预览随之消失。
 - 最后一轮为 Failed 时，TUI 在 Agent 名下用红色 ✗ 显示错误。这一行不能作为模型正文编辑。直接发送会保留草稿，提示“上一轮请求失败，请先重试或编辑历史”。选中用户输入按 r 重试，或按 Enter 编辑。
-- 收到 Grounded（例如缺少密钥）时没有 Launch 可以提交。若此前修改了用户输入，旧轨迹已在发起前截断。
+- 缺少本地密钥时不能选用对应模型或预设，发送受阻时输入框保留草稿。若普通发送已进入后台但收到 Grounded，TUI 恢复刚提交的输入，并把等待期间新写的草稿接在后面。Grounded 时没有 Launch 可以提交。若此前修改了历史中的用户输入，旧轨迹已在发起前截断。
 - 只读会话和正在响应的会话不能发送、重发或编辑。TUI 按 Esc 选择，Enter 编辑，r 重发选中的用户输入。编辑正文后回到输入模式。
 
 [模拟 Fly](../src/frontend/tests.rs) 记录收到的历史和本次输入。[TUI 测试](../src/frontend/tui/tests.rs) 用按键和内存终端核对编辑、重发和中止。

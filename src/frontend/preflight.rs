@@ -25,12 +25,20 @@ const PROVIDERS: [(ProviderId, &str); 7] = [
 ];
 
 fn detail(report: &CatalogReport) -> String {
-    match (report.count, &report.error) {
+    let detail = match (report.count, &report.error) {
         (Some(n), None) => format!("{n} 个模型"),
         (Some(n), Some(e)) => format!("使用缓存 · {n} 个模型 · {e}"),
         (None, Some(e)) => format!("不可用 · {e}"),
         (None, None) => "不可用".into(),
+    };
+    match &report.credential_error {
+        Some(error) if report.error.as_ref() != Some(error) => format!("{detail} · 无法发送请求 · {error}"),
+        _ => detail,
     }
+}
+
+fn has_issue(report: &CatalogReport) -> bool {
+    report.error.is_some() || report.credential_error.is_some()
 }
 
 pub fn one_shot(home: PathBuf) -> Result<Shiomi, Error> {
@@ -62,10 +70,10 @@ pub fn one_shot(home: PathBuf) -> Result<Shiomi, Error> {
 }
 
 fn one_shot_summary(reports: &[CatalogReport]) -> String {
-    let mark = if reports.iter().any(|r| r.error.is_some()) { "!" } else { "✓" };
+    let mark = if reports.iter().any(has_issue) { "!" } else { "✓" };
     let mut lines = vec![format!("  {mark} 模型目录  {}/{}", reports.len(), PROVIDERS.len())];
     for report in reports {
-        let mark = if report.error.is_some() { "!" } else { "✓" };
+        let mark = if has_issue(report) { "!" } else { "✓" };
         let name = PROVIDERS.iter().find(|(id, _)| *id == report.provider).unwrap().1;
         lines.push(format!("    {mark} {name:<12} {}", detail(report)));
     }
@@ -126,7 +134,7 @@ impl Screen {
             pending
         } else if count < total {
             spinner.clone()
-        } else if self.reports.values().any(|r| r.error.is_some()) {
+        } else if self.reports.values().any(has_issue) {
             "!".yellow()
         } else {
             done.clone()
@@ -142,7 +150,7 @@ impl Screen {
                 let branch = if i + 1 == total { "    └─ " } else { "    ├─ " };
                 let (mark, status) = match self.reports.get(id) {
                     None => (spinner.clone(), "加载中…".dark_gray()),
-                    Some(report) if report.error.is_some() => ("!".yellow(), detail(report).yellow()),
+                    Some(report) if has_issue(report) => ("!".yellow(), detail(report).yellow()),
                     Some(report) => (done.clone(), detail(report).green()),
                 };
                 rows.push(Line::from(vec![branch.dark_gray(), mark, format!(" {name:<12} ").into(), status]));
@@ -198,16 +206,25 @@ fn progress_groups_providers_and_keeps_order_when_results_race() {
         provider: ProviderId::Xiaomi,
         count: None,
         error: Some("未配置".into()),
+        credential_error: Some("未配置".into()),
     }));
     screen.update(Progress::Catalog(CatalogReport {
         provider: ProviderId::Google,
         count: Some(2),
         error: Some("超时".into()),
+        credential_error: None,
     }));
     screen.update(Progress::Catalog(CatalogReport {
         provider: ProviderId::DeepSeek,
         count: Some(0),
         error: None,
+        credential_error: None,
+    }));
+    screen.update(Progress::Catalog(CatalogReport {
+        provider: ProviderId::OpenRouter,
+        count: Some(490),
+        error: None,
+        credential_error: Some("api_key 未配置".into()),
     }));
     let mut terminal = Terminal::new(TestBackend::new(90, 16)).unwrap();
     terminal
@@ -221,10 +238,11 @@ fn progress_groups_providers_and_keeps_order_when_results_race() {
         .map(|row| row.iter().map(|c| c.symbol()).collect::<String>().replace(' ', ""))
         .collect();
     assert!(lines[2].contains("实例配置example-home"));
-    assert!(lines[4].contains("模型目录3/7"));
+    assert!(lines[4].contains("模型目录4/7"));
     assert!(lines[5].contains("├─✓DeepSeek0个模型"));
     assert!(lines[6].contains("├─!Google使用缓存·2个模型·超时"));
     assert!(lines[7].contains("OpenAI加载中"));
+    assert!(lines[8].contains("OpenRouter490个模型·无法发送请求·api_key未配置"));
     assert!(lines[11].contains("└─!Xiaomi不可用·未配置"));
 }
 
@@ -236,6 +254,7 @@ fn one_shot_marks_the_catalog_and_ends_after_the_last_provider() {
             provider,
             count: Some(1),
             error: None,
+            credential_error: None,
         })
         .collect();
     let summary = one_shot_summary(&reports);

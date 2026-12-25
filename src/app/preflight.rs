@@ -129,23 +129,35 @@ model = "models/new"
 
 #[test]
 fn reload_presets_keeps_other_settings_and_rejects_invalid_file_atomically() {
-    use crate::catalog::tests::engine_catalogs;
+    use crate::catalog::tests::engine_catalogs_with_deepseek;
+    use crate::provider::deepseek::DS;
     use std::fs;
     let home = std::env::temp_dir().join(format!("shiomi-reload-{}", std::process::id()));
     fs::create_dir_all(&home).unwrap();
     let path = home.join("settings.toml");
-    fs::write(&path, "[presets.old]\nprovider='deepseek'\nmodel='models/new'\n").unwrap();
-    let app = Preflight::prepare_models(Shiomi::open(home.clone(), vec![]).unwrap(), engine_catalogs());
+    fs::write(
+        &path,
+        "default_preset='missing-key'\n[presets.missing-key]\nprovider='deepseek'\nmodel='models/new'\n[presets.old]\nprovider='xiaomi'\nmodel='models/new'\n",
+    )
+    .unwrap();
+    let app = Preflight::prepare_models(Shiomi::open(home.clone(), vec![]).unwrap(), engine_catalogs_with_deepseek(DS::default()));
     let deepseek = crate::provider::ProviderId::DeepSeek;
     let google = crate::provider::ProviderId::Google;
     let original = app.catalog_view(deepseek).unwrap();
     let other = app.catalog_view(google).unwrap();
+    assert!(app.default_preset().err().unwrap().to_string().contains("[providers.deepseek]"));
     let refreshed = app.refresh_catalog(deepseek).unwrap();
     assert!(refreshed.error.is_some());
     assert_eq!(refreshed.updated_at, original.updated_at);
     assert_eq!(refreshed.models, original.models);
     assert_eq!(app.catalog_view(google).unwrap().error, other.error);
-    assert_eq!(app.resolve_model(deepseek, "models/new").unwrap().binding().protocol, "messages");
+    assert!(
+        app.resolve_model(deepseek, "models/new")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("api_key 未配置")
+    );
     assert!(app.resolve_preset("old").is_ok());
     fs::write(
         &path,

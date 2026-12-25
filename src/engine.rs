@@ -22,7 +22,7 @@ pub enum Engine {
 impl Engine {
     pub fn resolve(catalogs: &Catalogs, provider: ProviderId, id: &str, protocol: Option<ProtocolId>) -> Result<Self, Error> {
         fn lookup<V: CatalogProvider>(catalog: &Catalog<V>, id: &str) -> Result<Model<V>, Error> {
-            catalog.resolve(id).ok_or_else(|| {
+            let model = catalog.resolve(id).ok_or_else(|| {
                 if catalog.updated_at().is_none() {
                     Error::Session(format!(
                         "{} 模型目录不可用，无法选择 {id}。{}",
@@ -32,7 +32,15 @@ impl Engine {
                 } else {
                     Error::Session(format!("{} 目录中找不到模型 {id}", V::NAME))
                 }
-            })
+            })?;
+            model.provider().key().map_err(|error| {
+                Error::Session(format!(
+                    "{} 无法发送请求 · {error}（settings.toml 的 [providers.{}]）",
+                    V::NAME,
+                    V::ID.key()
+                ))
+            })?;
+            Ok(model)
         }
         Ok(match (provider, protocol) {
             (ProviderId::DeepSeek, None | Some(ProtocolId::Messages)) => Self::DeepSeekMessages(Messages, lookup(&catalogs.deepseek, id)?),

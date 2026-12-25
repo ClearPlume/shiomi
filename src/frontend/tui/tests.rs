@@ -19,6 +19,26 @@ fn settle(tui: &mut Tui<impl Fly>) {
 }
 
 #[test]
+fn submission_that_cannot_start_restores_the_draft() {
+    for typing_ahead in [false, true] {
+        let (s, rx) = session(Opened::Live(program()));
+        let mut tui = Tui::new(s);
+        tui.textarea.insert_str("ground");
+        press(&mut tui, [Enter]);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap().1, "ground");
+        if typing_ahead {
+            tui.textarea.insert_str("下一条草稿");
+            tui.textarea.select_all();
+        }
+        settle(&mut tui);
+        let expected: &[&str] = if typing_ahead { &["ground", "", "下一条草稿"] } else { &["ground"] };
+        assert_eq!(tui.textarea.lines(), expected);
+        assert!(tui.session.program().launches.is_empty());
+        assert!(screen(&mut tui).contains("grounded"));
+    }
+}
+
+#[test]
 fn think_list_and_direct_commands_do_not_send_messages() {
     use shiomi::request::Reasoning;
     let (s, rx) = session(Opened::Live(program()));

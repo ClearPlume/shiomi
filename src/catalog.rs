@@ -201,6 +201,7 @@ pub struct CatalogReport {
     pub provider: ProviderId,
     pub count: Option<usize>,
     pub error: Option<String>,
+    pub credential_error: Option<String>,
 }
 
 impl Catalogs {
@@ -251,6 +252,7 @@ impl Catalogs {
                 provider: V::ID,
                 count: catalog.updated_at().map(|_| catalog.models().len()),
                 error: catalog.error().map(str::to_owned),
+                credential_error: catalog.provider().key().err().map(|error| error.to_string()),
             });
             catalog
         }
